@@ -9,24 +9,50 @@ import type { ReglaColorColumna } from "@/lib/bi/reglas-color";
 export const MAX_METRICAS = 10;
 export const MIN_PERIODOS = 2;
 export const MAX_PERIODOS = 4;
+/** Lo que acepta el servidor: el Asistente usa 1–2 periodos y hasta 6 en su tendencia mensual; la UI del Comparador sigue en MIN/MAX_PERIODOS. */
+export const MIN_PERIODOS_SERVIDOR = 1;
+export const MAX_PERIODOS_SERVIDOR = 12;
 export const MAX_FILAS_DESGLOSE = 50;
 
 /**
+ * Fecha para repartir por periodo en datasets SIN fechaActividadExpr. No se
+ * agrega fechaActividadExpr al dataset porque eso cambiaría los reportes de
+ * Estatus de flota (campos-extra acota por periodo a quien la tenga).
+ * Presupuesto es mensual: el mes cuenta si su día 1 cae dentro del periodo.
+ * Es la medianoche de México (UTC-6 fijo, ver timezone.ts) en el mismo marco
+ * UTC que las demás fechas: con un `date`, Postgres tipaba los límites como
+ * date y el periodo «1–30 nov» (hasta = 1-dic 05:59 UTC) incluía diciembre.
+ */
+const FECHA_SOLO_COMPARADOR: Record<string, string> = { presupuesto_partida: `make_timestamp(pp."anio", pp."mes", 1, 6, 0, 0)` };
+
+export function fechaComparador(d: { id: string; fechaActividadExpr?: string }): string | undefined {
+  return d.fechaActividadExpr ?? FECHA_SOLO_COMPARADOR[d.id];
+}
+
+/**
  * Solo datasets con fecha de evento propia se pueden repartir por periodo.
+ * Va después de FECHA_SOLO_COMPARADOR: se evalúa al cargar el módulo.
  * shortcut: "Posiciones GPS" queda fuera porque PosicionGPS no tiene índice
  * por timestamp y cada comparación recorrería la tabla completa (millones de
  * filas, ver incidente de cuota de Neon); agregar el índice si se necesita.
  */
-export const DATASETS_COMPARABLES = BI_DATASETS.filter((d) => d.fechaActividadExpr && d.id !== "gps_posiciones");
+export const DATASETS_COMPARABLES = BI_DATASETS.filter((d) => fechaComparador(d) && d.id !== "gps_posiciones");
 
 /** Semáforo solo de presentación (no cambia la consulta): sobre el valor de cada periodo y sobre su cambio contra la base (la flecha). */
 type ReglasMetrica = { reglasValor?: ReglaColorColumna[]; reglasCambio?: ReglaColorColumna[] };
 
+export type MetricaBIComparador = { tipo: "bi"; datasetId: string; campoId: string; agregacion: TipoAgregacion; filtros: FiltroGuardable[]; nombre?: string };
+
 export type MetricaComparador = (
-  | { tipo: "bi"; datasetId: string; campoId: string; agregacion: TipoAgregacion; filtros: FiltroGuardable[]; nombre?: string }
+  | MetricaBIComparador
   | { tipo: "sla"; nombre?: string }
+  /** Cruce entre dos métricas (pueden ser de datasets distintos): numerador / denominador × factor, por periodo y por fila. Ej. costo por km. */
+  | { tipo: "cociente"; nombre: string; numerador: MetricaBIComparador; denominador: MetricaBIComparador; factor?: number; sufijo: string }
 ) &
   ReglasMetrica;
+
+/** Tope de unidades seleccionables en el Asistente (= filas que devuelve un desglose). */
+export const MAX_ECONOMICOS = 50;
 
 export type Desglose = "ninguno" | "proyecto" | "unidad";
 
@@ -69,6 +95,10 @@ export type ConfigComparador = {
   desglose: Desglose;
   /** undefined = todos los proyectos que el rol puede ver. */
   proyectoIds?: string[];
+  /** Solo estas unidades (máx MAX_ECONOMICOS). Una métrica cuyo dataset no tiene número económico devuelve solo un aviso, sin valores. */
+  numerosEconomicos?: string[];
+  /** "asistente" = vista guardada desde el Asistente: es personal (solo la ve quien la creó) y no se lista en el Comparador. */
+  origen?: "asistente";
 };
 
 export type FilaComparador = { label: string; valores: (number | null)[] };
@@ -82,6 +112,8 @@ export type ResultadoMetricaComparador = {
   filas: FilaComparador[];
   truncado: boolean;
   aviso?: string;
+  /** Primer día ("YYYY-MM-DD", México) con registros en la fuente de la métrica (en un cociente, el más reciente de las dos). Para avisar cuando un periodo empieza antes. */
+  datosDesde?: string;
 };
 
 // ───────────── Fechas ("YYYY-MM-DD", aritmética en UTC para no depender de la zona del navegador) ─────────────
@@ -215,10 +247,44 @@ export const NOMBRE_SLA = "Disponibilidad (SLA %)";
 export function nombreMetrica(m: MetricaComparador): string {
   if (m.nombre) return m.nombre;
   if (m.tipo === "sla") return NOMBRE_SLA;
+  if (m.tipo === "cociente") return m.nombre;
   const dataset = obtenerDataset(m.datasetId);
   const campo = dataset && obtenerCampo(dataset, m.campoId);
   if (!dataset || !campo) return "Métrica desconocida";
   const base = m.agregacion === "conteo" ? "N° de registros" : `${campo.label} (${AGREGACION_LABEL[m.agregacion]})`;
   const filtros = m.filtros.length > 0 ? " (filtrado)" : "";
   return `${base} · ${dataset.label}${filtros}`;
+}
+
+/**
+ * Resultado de un cociente a partir de numerador y denominador ya ejecutados
+ * con los mismos periodos/desglose/alcance. Filas emparejadas por label (solo
+ * las que salen en ambos); null si falta alguno o el denominador es 0.
+ */
+export function combinarCociente(
+  m: Pick<Extract<MetricaComparador, { tipo: "cociente" }>, "nombre" | "sufijo" | "factor">,
+  num: ResultadoMetricaComparador,
+  den: ResultadoMetricaComparador
+): ResultadoMetricaComparador {
+  const factor = m.factor ?? 1;
+  const dividir = (n: (number | null)[], d: (number | null)[]) =>
+    n.map((v, i) => {
+      const dv = d[i] ?? null;
+      return v === null || dv === null || dv === 0 ? null : (v / dv) * factor;
+    });
+  const denPorLabel = new Map(den.filas.map((f) => [f.label, f.valores]));
+  const filas = num.filas
+    .filter((f) => denPorLabel.has(f.label))
+    .map((f) => ({ label: f.label, valores: dividir(f.valores, denPorLabel.get(f.label)!) }))
+    .sort((a, b) => (b.valores[0] ?? -Infinity) - (a.valores[0] ?? -Infinity) || a.label.localeCompare(b.label));
+  const avisos = [...new Set([num.aviso, den.aviso].filter((a): a is string => !!a))];
+  return {
+    nombre: m.nombre,
+    sufijo: m.sufijo,
+    total: dividir(num.total, den.total),
+    filas,
+    truncado: num.truncado || den.truncado,
+    aviso: avisos.join(" ") || undefined,
+    datosDesde: [num.datosDesde, den.datosDesde].filter((d): d is string => !!d).sort().pop(),
+  };
 }

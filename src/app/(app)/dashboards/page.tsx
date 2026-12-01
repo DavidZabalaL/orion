@@ -23,7 +23,7 @@ export default async function DashboardsPage({
   const { tab, generar } = await searchParams;
 
   const proyectosPermitidos = await proyectosPermitidosParaModulo("M");
-  const [vistasDb, puedeEditar, proyectosDisponibles, metricas, reportesEstatusFlota, rolesDb, session, asignados, comparacionesDb] = await Promise.all([
+  const [vistasDb, puedeEditar, proyectosDisponibles, metricas, reportesEstatusFlota, rolesDb, session, asignados, comparacionesDb, unidadesDisponibles] = await Promise.all([
     prisma.vistaDashboardBI.findMany({
       orderBy: { createdAt: "asc" },
       select: { id: true, nombre: true, widgets: true, rolesPrioritarios: true, proyectosPrioritarios: true },
@@ -40,6 +40,12 @@ export default async function DashboardsPage({
     auth(),
     obtenerProyectosAsignados(),
     prisma.comparacionGuardada.findMany({ orderBy: { nombre: "asc" }, select: { id: true, nombre: true, config: true, creadoPorId: true } }),
+    // Paso «¿De quién?» del Asistente: mismo alcance que proyectosDisponibles.
+    prisma.unidad.findMany({
+      where: { estatus: { not: "BAJA" }, ...(proyectosPermitidos === null ? {} : { proyectoId: { in: proyectosPermitidos } }) },
+      select: { numeroEconomico: true, proyectoId: true, marca: true, unidadModelo: true },
+      orderBy: { numeroEconomico: "asc" },
+    }),
   ]);
 
   // Uno o más envíos automáticos (a pedido: poder tener un 2do/3er reporte
@@ -112,6 +118,9 @@ export default async function DashboardsPage({
     proyectosPrioritarios: v.proyectosPrioritarios ?? [],
   }));
 
+  // `config` se validó contra el catálogo al guardarse y se revalida en el servidor al ejecutar.
+  const comparaciones = comparacionesDb.map((c) => ({ ...c, config: c.config as unknown as ConfigComparador }));
+
   const metricasDisponibles: MetricaDisponible[] = metricas
     .map((m) => {
       const resuelta = resolverMetrica(m);
@@ -127,11 +136,13 @@ export default async function DashboardsPage({
       proyectosDisponibles={proyectosDisponibles}
       rolesDisponibles={rolesDb}
       metricasDisponibles={metricasDisponibles}
-      tabInicial={tab === "explorador" || tab === "comparador" ? tab : "propios"}
+      tabInicial={tab === "propios" || tab === "explorador" || tab === "comparador" ? tab : "asistente"}
       configuracionesEstatusFlota={configuracionesEstatusFlota}
       abrirEstatusFlota={generar === "estatus-flota"}
-      // `config` se validó contra el catálogo al guardarse y se revalida en el servidor al ejecutar.
-      comparacionesGuardadas={comparacionesDb.map((c) => ({ ...c, config: c.config as unknown as ConfigComparador }))}
+      // Las vistas del Asistente son personales: no se listan en el Comparador y cada quien ve solo las suyas.
+      comparacionesGuardadas={comparaciones.filter((c) => c.config.origen !== "asistente")}
+      vistasAsistente={comparaciones.filter((c) => c.config.origen === "asistente" && c.creadoPorId === session?.user?.id)}
+      unidadesDisponibles={unidadesDisponibles}
     />
   );
 }

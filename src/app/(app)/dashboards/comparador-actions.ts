@@ -40,7 +40,8 @@ export async function guardarComparacion(input: { id?: string; nombre: string; c
   if (!nombre) return { ok: false, error: "Ponle un nombre a la comparación." };
   const validado = validarConfigComparador(input.config);
   if (!validado.ok) return validado;
-  const config = validado.config;
+  // Las del Comparador son compartidas: nunca se guardan como vista personal del Asistente.
+  const config: ConfigComparador = { ...validado.config, origen: undefined };
 
   try {
     if (input.id) {

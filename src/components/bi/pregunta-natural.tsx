@@ -60,8 +60,9 @@ export function PreguntaNatural({ onInterpretado }: { onInterpretado: (params: {
             value={pregunta}
             onChange={(e) => setPregunta(e.target.value)}
             placeholder="Pregunta en lenguaje natural, ej. ¿cuántas unidades activas hay por proyecto?"
-            className="pl-9"
-            style={fieldStyle}
+            aria-label="Pregunta en lenguaje natural"
+            // paddingLeft en línea: el padding de fieldStyle le gana a cualquier clase pl-*.
+            style={{ ...fieldStyle, paddingLeft: 36 }}
           />
         </div>
         <button

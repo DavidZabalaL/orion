@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Sigma, LayoutGrid, Compass, CalendarClock, MailCheck, GitCompareArrows } from "lucide-react";
+import { Sigma, LayoutGrid, Compass, CalendarClock, MailCheck, GitCompareArrows, Wand2 } from "lucide-react";
 import { BiDashboardEditor, type VistaDashboard } from "@/components/bi/bi-dashboard-editor";
 import { BiExplorer, type MetricaDisponible } from "@/components/bi/bi-explorer";
 import { Comparador } from "@/components/bi/comparador";
+import { AsistenteCruce, type UnidadSeleccionable } from "@/components/bi/asistente-cruce";
+import type { VistaAsistente } from "@/app/(app)/dashboards/asistente-actions";
 import type { ComparacionGuardadaVista } from "@/app/(app)/dashboards/comparador-actions";
 import type { ProyectoDisponible } from "@/components/bi/selectores-combinacion";
 import { ExportRegistryProvider } from "@/components/dashboard/ExportRegistryContext";
@@ -13,6 +15,7 @@ import { EstatusFlotaModal } from "@/components/dashboard/EstatusFlotaModal";
 import type { ConfigEstatusFlotaProgramado } from "@/app/(app)/dashboards/actions";
 
 const TABS = [
+  { id: "asistente", label: "Arma tu tabla", icon: Wand2 },
   { id: "propios", label: "Mis dashboards", icon: LayoutGrid },
   { id: "explorador", label: "Explorador libre", icon: Compass },
   { id: "comparador", label: "Comparador", icon: GitCompareArrows },
@@ -20,6 +23,7 @@ const TABS = [
 type TabId = (typeof TABS)[number]["id"];
 
 const DESCRIPCION_TAB: Record<TabId, string> = {
+  asistente: "Elige de quién, contra qué y qué periodo; Orión arma la tabla.",
   propios: "Guarda tus propias vistas con las combinaciones que más uses.",
   explorador: "Combina cualquier dimensión con cualquier métrica, pregunta en lenguaje natural, o pide un resumen automático.",
   comparador: "Compara varias métricas entre 2 y 4 periodos, en total o desglosadas por proyecto o unidad.",
@@ -41,6 +45,8 @@ export function DashboardsUnificado({
   configuracionesEstatusFlota,
   abrirEstatusFlota = false,
   comparacionesGuardadas,
+  unidadesDisponibles,
+  vistasAsistente,
 }: {
   vistas: VistaDashboard[];
   puedeEditar: boolean;
@@ -52,6 +58,10 @@ export function DashboardsUnificado({
   /** Abre el configurador de "Estatus de flota" al cargar (botón Editar de /reportes/programados). */
   abrirEstatusFlota?: boolean;
   comparacionesGuardadas: ComparacionGuardadaVista[];
+  /** Unidades (no dadas de baja) de los proyectos que el rol puede ver, para el paso «¿De quién?» del Asistente. */
+  unidadesDisponibles: UnidadSeleccionable[];
+  /** Vistas personales del Asistente (solo las de quien consulta). */
+  vistasAsistente: VistaAsistente[];
 }) {
   const [tab, setTab] = useState<TabId>(tabInicial);
   const [mostrarEstatusFlota, setMostrarEstatusFlota] = useState(abrirEstatusFlota);
@@ -116,6 +126,7 @@ export function DashboardsUnificado({
           ))}
         </div>
 
+        {tab === "asistente" && <AsistenteCruce proyectosDisponibles={proyectosDisponibles} unidadesDisponibles={unidadesDisponibles} vistasGuardadas={vistasAsistente} />}
         {tab === "propios" && (
           <BiDashboardEditor
             vistas={vistas}
