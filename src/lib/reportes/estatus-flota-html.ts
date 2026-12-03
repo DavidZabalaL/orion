@@ -407,20 +407,21 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
         );
       tarjetasResumen.push(tarjeta("Siniestros", kpi(String(datos.siniestrosPeriodo), `en el periodo · ${datos.siniestrosAcumuladoAnio} acumulados en el año`)));
       if (!cubiertoPorDashboard(indicadoresDashboard, "checklist")) {
-        const pctTxt = datos.pctChecklistSemanal !== null ? `${datos.pctChecklistSemanal}%` : "—";
-        const extraTotal =
-          datos.unidadesConChecklistSemanalTotal > datos.unidadesConChecklistSemanal
-            ? ` (${datos.unidadesConChecklistSemanalTotal} en total)`
-            : "";
-        const detalleChk =
-          datos.unidadesMovieron > 0
-            ? `${datos.unidadesConChecklistSemanal} de ${datos.unidadesMovieron} unidades que se movieron${extraTotal}`
-            : `${datos.unidadesConChecklistSemanal} con checklist (0 unidades con movimiento GPS)`;
+        const bloqueChk = (tipo: string, pct: number | null, con: number, total: number) => {
+          const extraTotal = total > con ? ` (${total} en total)` : "";
+          const detalle =
+            datos.unidadesMovieron > 0
+              ? `${con} de ${datos.unidadesMovieron} unidades que se movieron${extraTotal}`
+              : `${con} con checklist (0 unidades con movimiento GPS)`;
+          return `${kpi(pct !== null ? `${pct}%` : "—", detalle)}
+             <div style="font-size:10px; color:${SLATE}; font-weight:600; text-transform:uppercase; letter-spacing:0.02em; margin-top:2px;">Checklists ${tipo} del periodo</div>`;
+        };
         tarjetasResumen.push(
           tarjeta(
             "Actividad de checklists",
-            `${kpi(pctTxt, detalleChk)}
-             <div style="font-size:10px; color:${SLATE}; font-weight:600; text-transform:uppercase; letter-spacing:0.02em; margin-top:2px;">Checklists semanales del periodo</div>`
+            `${bloqueChk("diarios", datos.pctChecklistDiario, datos.unidadesConChecklistDiario, datos.unidadesConChecklistDiarioTotal)}
+             <div style="height:10px;"></div>
+             ${bloqueChk("semanales", datos.pctChecklistSemanal, datos.unidadesConChecklistSemanal, datos.unidadesConChecklistSemanalTotal)}`
           )
         );
       }
@@ -486,9 +487,13 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
 
     apoyosComprasFinanzas: () => tablaApoyosComprasFinanzas(datos),
 
-    checklistsPendientes: () => tablaUnidades("CHECKLISTS PENDIENTES — SIN DIARIO NI SEMANAL EN EL PERIODO", datos.checklistsPendientes, "DISPONIBILIDAD AL CORTE", "Todas las unidades tienen al menos un checklist en el periodo."),
+    checklistsPendientes: () =>
+      tablaUnidades("CHECKLISTS DIARIOS PENDIENTES — SIN DIARIO EN EL PERIODO", datos.checklistsPendientes.diarios, "DISPONIBILIDAD AL CORTE", "Todas las unidades tienen al menos un checklist diario en el periodo.") +
+      tablaUnidades("CHECKLISTS SEMANALES PENDIENTES — SIN SEMANAL EN EL PERIODO", datos.checklistsPendientes.semanales, "DISPONIBILIDAD AL CORTE", "Todas las unidades tienen al menos un checklist semanal en el periodo."),
 
-    checklistsRealizados: () => tablaUnidades("CHECKLISTS REALIZADOS EN EL PERIODO", datos.checklistsRealizados, "CHECKLISTS", "Ninguna unidad registró checklist en el periodo."),
+    checklistsRealizados: () =>
+      tablaUnidades("CHECKLISTS DIARIOS REALIZADOS EN EL PERIODO", datos.checklistsRealizados.diarios, "CHECKLISTS", "Ninguna unidad registró checklist diario en el periodo.") +
+      tablaUnidades("CHECKLISTS SEMANALES REALIZADOS EN EL PERIODO", datos.checklistsRealizados.semanales, "CHECKLISTS", "Ninguna unidad registró checklist semanal en el periodo."),
 
     gpsSinReporte: () => tablaUnidades("UNIDADES SIN REPORTE DE GPS EN EL PERIODO", datos.gpsSinReporte, "ÚLTIMO REPORTE", "Todas las unidades reportaron GPS en el periodo."),
 

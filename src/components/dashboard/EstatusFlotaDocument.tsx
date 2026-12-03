@@ -606,22 +606,26 @@ function PaginaEstatus({
         </Tarjeta>
       );
       if (!cubiertoPorDashboard(indicadoresDashboard, "checklist")) {
-        const pctTxt = datos.pctChecklistSemanal !== null ? `${datos.pctChecklistSemanal}%` : "—";
-        const extraTotal =
-          datos.unidadesConChecklistSemanalTotal > datos.unidadesConChecklistSemanal
-            ? ` (${datos.unidadesConChecklistSemanalTotal} en total)`
-            : "";
-        const detalleChk =
-          datos.unidadesMovieron > 0
-            ? `${datos.unidadesConChecklistSemanal} de ${datos.unidadesMovieron} unidades que se movieron${extraTotal}`
-            : `${datos.unidadesConChecklistSemanal} con checklist (0 con movimiento GPS)`;
+        const bloqueChk = (tipo: string, pct: number | null, con: number, total: number) => {
+          const extraTotal = total > con ? ` (${total} en total)` : "";
+          const detalle =
+            datos.unidadesMovieron > 0
+              ? `${con} de ${datos.unidadesMovieron} unidades que se movieron${extraTotal}`
+              : `${con} con checklist (0 con movimiento GPS)`;
+          return (
+            <View style={{ marginBottom: 4 }}>
+              <Text style={styles.kpiValor}>{pct !== null ? `${pct}%` : "—"}</Text>
+              <Text style={{ ...styles.kpiCaption, fontWeight: "bold", fontSize: 6.5, textTransform: "uppercase", marginBottom: 2 }}>
+                Checklists {tipo} del periodo
+              </Text>
+              <Text style={styles.kpiCaption}>{detalle}</Text>
+            </View>
+          );
+        };
         tarjetasResumen.push(
           <Tarjeta key="checklists" titulo="Actividad de checklists">
-            <Text style={styles.kpiValor}>{pctTxt}</Text>
-            <Text style={{ ...styles.kpiCaption, fontWeight: "bold", fontSize: 6.5, textTransform: "uppercase", marginBottom: 2 }}>
-              Checklists semanales del periodo
-            </Text>
-            <Text style={styles.kpiCaption}>{detalleChk}</Text>
+            {bloqueChk("diarios", datos.pctChecklistDiario, datos.unidadesConChecklistDiario, datos.unidadesConChecklistDiarioTotal)}
+            {bloqueChk("semanales", datos.pctChecklistSemanal, datos.unidadesConChecklistSemanal, datos.unidadesConChecklistSemanalTotal)}
           </Tarjeta>
         );
       }
@@ -703,9 +707,19 @@ function PaginaEstatus({
 
     apoyosComprasFinanzas: () => <TablaApoyosComprasFinanzas datos={datos} />,
 
-    checklistsPendientes: () => <TablaUnidades titulo="CHECKLISTS PENDIENTES — SIN DIARIO NI SEMANAL EN EL PERIODO" filas={datos.checklistsPendientes} columnaDetalle="DISPONIBILIDAD AL CORTE" vacio="Todas las unidades tienen al menos un checklist en el periodo." />,
+    checklistsPendientes: () => (
+      <>
+        <TablaUnidades titulo="CHECKLISTS DIARIOS PENDIENTES — SIN DIARIO EN EL PERIODO" filas={datos.checklistsPendientes.diarios} columnaDetalle="DISPONIBILIDAD AL CORTE" vacio="Todas las unidades tienen al menos un checklist diario en el periodo." />
+        <TablaUnidades titulo="CHECKLISTS SEMANALES PENDIENTES — SIN SEMANAL EN EL PERIODO" filas={datos.checklistsPendientes.semanales} columnaDetalle="DISPONIBILIDAD AL CORTE" vacio="Todas las unidades tienen al menos un checklist semanal en el periodo." />
+      </>
+    ),
 
-    checklistsRealizados: () => <TablaUnidades titulo="CHECKLISTS REALIZADOS EN EL PERIODO" filas={datos.checklistsRealizados} columnaDetalle="CHECKLISTS" vacio="Ninguna unidad registró checklist en el periodo." />,
+    checklistsRealizados: () => (
+      <>
+        <TablaUnidades titulo="CHECKLISTS DIARIOS REALIZADOS EN EL PERIODO" filas={datos.checklistsRealizados.diarios} columnaDetalle="CHECKLISTS" vacio="Ninguna unidad registró checklist diario en el periodo." />
+        <TablaUnidades titulo="CHECKLISTS SEMANALES REALIZADOS EN EL PERIODO" filas={datos.checklistsRealizados.semanales} columnaDetalle="CHECKLISTS" vacio="Ninguna unidad registró checklist semanal en el periodo." />
+      </>
+    ),
 
     gpsSinReporte: () => <TablaUnidades titulo="UNIDADES SIN REPORTE DE GPS EN EL PERIODO" filas={datos.gpsSinReporte} columnaDetalle="ÚLTIMO REPORTE" vacio="Todas las unidades reportaron GPS en el periodo." />,
 

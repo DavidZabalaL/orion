@@ -30,6 +30,8 @@ export type UnidadReporteItem = {
   detalle: string;
 };
 
+export type ChecklistsPorTipo = { diarios: UnidadReporteItem[]; semanales: UnidadReporteItem[] };
+
 export type SiniestroReporteItem = {
   id: string;
   folio: string;
@@ -134,6 +136,10 @@ export type EstatusFlota = {
   checklistsPromedioDiario: number;
   /** Total de unidades activas que registraron movimiento en GPS (>= 1 km) en el periodo [desde, hasta]. */
   unidadesMovieron: number;
+  /** Igual que los campos semanales de abajo, pero con checklists diarios. */
+  unidadesConChecklistDiario: number;
+  unidadesConChecklistDiarioTotal: number;
+  pctChecklistDiario: number | null;
   /** Unidades que registraron movimiento Y completaron al menos un checklist semanal en el periodo [desde, hasta]. */
   unidadesConChecklistSemanal: number;
   /** Total de unidades con al menos un checklist semanal registrado en [desde, hasta] (incluyendo estáticas). */
@@ -158,10 +164,10 @@ export type EstatusFlota = {
   totalApoyosFinanzas: number;
   /** Datos adicionales elegidos libremente por quien configuró el reporte — ver src/lib/reportes/campos-extra.ts. */
   camposExtra: CampoExtraResultado[];
-  /** Unidades (no BAJA) sin ningún checklist diario ni semanal en el periodo. */
-  checklistsPendientes: UnidadReporteItem[];
-  /** Unidades (no BAJA) con al menos un checklist diario o semanal en el periodo. */
-  checklistsRealizados: UnidadReporteItem[];
+  /** Unidades (no BAJA) sin checklist de ese tipo en el periodo. */
+  checklistsPendientes: ChecklistsPorTipo;
+  /** Unidades (no BAJA) con al menos un checklist de ese tipo en el periodo. */
+  checklistsRealizados: ChecklistsPorTipo;
   /** Unidades (no BAJA) sin ninguna posición GPS en el periodo. */
   gpsSinReporte: UnidadReporteItem[];
   /** Unidades (no BAJA) que sí reportaron GPS en el periodo pero recorrieron menos de 1 km. */
@@ -349,7 +355,7 @@ export async function calcularEstatusFlota({
     gastosPorCategoriaAnio, combustibleAnioAgg, tagAnioAgg,
     presupuestoMes, totalChecklists, camposExtra, presupuestoPartidaAgg,
     siniestrosPeriodoRaw, siniestrosAnioCount, apoyosRaw,
-    posicionesGpsPeriodo, checklistsSemanalesRaw,
+    posicionesGpsPeriodo,
     checklistsPorUnidadRaw, ultimoGpsRaw,
   ] = await Promise.all([
     prisma.gastoVehicular.groupBy({
@@ -471,16 +477,6 @@ export async function calcularEstatusFlota({
       : Promise.resolve([]),
     economicosNoBaja.length > 0
       ? prisma.checklist.groupBy({
-          by: ["numeroEconomico"],
-          where: {
-            numeroEconomico: { in: economicosNoBaja },
-            tipo: "SEMANAL",
-            fecha: { gte: desde, lte: hasta },
-          },
-        })
-      : Promise.resolve([]),
-    economicosNoBaja.length > 0
-      ? prisma.checklist.groupBy({
           by: ["numeroEconomico", "tipo"],
           where: { numeroEconomico: { in: economicosNoBaja }, tipo: { in: ["DIARIO", "SEMANAL"] }, fecha: { gte: desde, lte: hasta } },
           _count: { _all: true },
@@ -514,17 +510,15 @@ export async function calcularEstatusFlota({
       )
       .map((p) => p.numeroEconomico)
   );
-  const economicosConChecklistSemanal = new Set(checklistsSemanalesRaw.map((c) => c.numeroEconomico));
   const unidadesMovieron = economicosMovidos.size;
-  const unidadesConChecklistSemanalTotal = economicosConChecklistSemanal.size;
-  const unidadesConChecklistSemanal =
-    unidadesMovieron > 0
-      ? Array.from(economicosMovidos).filter((e) => economicosConChecklistSemanal.has(e)).length
-      : unidadesConChecklistSemanalTotal;
-  const pctChecklistSemanal =
-    unidadesMovieron > 0
-      ? Math.round((unidadesConChecklistSemanal / unidadesMovieron) * 100)
-      : null;
+  // Cumplimiento por tipo contra las unidades que se movieron; si ninguna se movió, cuenta todas las que lo hicieron.
+  const cumplimiento = (tipo: "DIARIO" | "SEMANAL") => {
+    const con = new Set(checklistsPorUnidadRaw.filter((c) => c.tipo === tipo).map((c) => c.numeroEconomico));
+    const enMovidas = unidadesMovieron > 0 ? [...economicosMovidos].filter((e) => con.has(e)).length : con.size;
+    return { total: con.size, enMovidas, pct: unidadesMovieron > 0 ? Math.round((enMovidas / unidadesMovieron) * 100) : null };
+  };
+  const cumpleDiario = cumplimiento("DIARIO");
+  const cumpleSemanal = cumplimiento("SEMANAL");
 
   const itemUnidad = (numeroEconomico: string, detalle: string): UnidadReporteItem => {
     const info = infoPorEconomico.get(numeroEconomico);
@@ -539,20 +533,19 @@ export async function calcularEstatusFlota({
   }
   const ultimoGps = new Map(ultimoGpsRaw.map((r) => [r.numeroEconomico, r.ultimo ? new Date(r.ultimo) : null]));
   const kmPeriodo = new Map(posicionesGpsPeriodo.map((p) => [p.numeroEconomico, p._min.kmValidado !== null && p._max.kmValidado !== null ? p._max.kmValidado - p._min.kmValidado : null]));
-  const checklistsPendientes: UnidadReporteItem[] = [];
-  const checklistsRealizados: UnidadReporteItem[] = [];
+  const checklistsPendientes: ChecklistsPorTipo = { diarios: [], semanales: [] };
+  const checklistsRealizados: ChecklistsPorTipo = { diarios: [], semanales: [] };
   const gpsSinReporte: UnidadReporteItem[] = [];
   const gpsSinMovimiento: UnidadReporteItem[] = [];
   for (const e of [...economicosNoBaja].sort((a, b) => a.localeCompare(b, "es", { numeric: true }))) {
-    const conteo = conteoChecklists.get(e);
-    if (conteo) {
-      checklistsRealizados.push(itemUnidad(e, `${conteo.diarios} diario(s) · ${conteo.semanales} semanal(es)`));
-    } else {
-      // Disponibilidad al corte: explica si la unidad estaba en taller, siniestrada, etc.
-      const periodo = periodoPorEconomico.get(e);
-      const disponible = periodo?.disponible ?? true;
-      checklistsPendientes.push(itemUnidad(e, disponible ? "Disponible" : `No disponible · ${periodo?.motivo ? LABEL_MOTIVO[periodo.motivo] : "Sin motivo"}`));
-    }
+    const conteo = conteoChecklists.get(e) ?? { diarios: 0, semanales: 0 };
+    // Disponibilidad al corte: explica si la unidad estaba en taller, siniestrada, etc.
+    const periodo = periodoPorEconomico.get(e);
+    const disponibilidad = (periodo?.disponible ?? true) ? "Disponible" : `No disponible · ${periodo?.motivo ? LABEL_MOTIVO[periodo.motivo] : "Sin motivo"}`;
+    if (conteo.diarios > 0) checklistsRealizados.diarios.push(itemUnidad(e, `${conteo.diarios} diario(s)`));
+    else checklistsPendientes.diarios.push(itemUnidad(e, disponibilidad));
+    if (conteo.semanales > 0) checklistsRealizados.semanales.push(itemUnidad(e, `${conteo.semanales} semanal(es)`));
+    else checklistsPendientes.semanales.push(itemUnidad(e, disponibilidad));
 
     const ultimo = ultimoGps.get(e) ?? null;
     if (!ultimo || ultimo < desde) {
@@ -662,9 +655,12 @@ export async function calcularEstatusFlota({
     totalChecklists,
     checklistsPromedioDiario,
     unidadesMovieron,
-    unidadesConChecklistSemanal,
-    unidadesConChecklistSemanalTotal,
-    pctChecklistSemanal,
+    unidadesConChecklistDiario: cumpleDiario.enMovidas,
+    unidadesConChecklistDiarioTotal: cumpleDiario.total,
+    pctChecklistDiario: cumpleDiario.pct,
+    unidadesConChecklistSemanal: cumpleSemanal.enMovidas,
+    unidadesConChecklistSemanalTotal: cumpleSemanal.total,
+    pctChecklistSemanal: cumpleSemanal.pct,
     siniestrosPeriodo: siniestrosPeriodoRaw.length,
     siniestrosAcumuladoAnio: siniestrosAnioCount,
     siniestrosDetalle,

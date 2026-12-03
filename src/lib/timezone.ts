@@ -13,6 +13,14 @@ export function inicioDeHoyMx(): Date {
   return new Date(ahoraEnMarcoMx.getTime() + OFFSET_MX_HORAS * HORA_MS);
 }
 
+/** Lunes 00:00 de la semana en curso en hora de México, como instante UTC. */
+export function inicioDeSemanaMx(ahora = Date.now()): Date {
+  const marco = new Date(ahora - OFFSET_MX_HORAS * HORA_MS);
+  marco.setUTCHours(0, 0, 0, 0);
+  marco.setUTCDate(marco.getUTCDate() - ((marco.getUTCDay() + 6) % 7));
+  return new Date(marco.getTime() + OFFSET_MX_HORAS * HORA_MS);
+}
+
 /** "YYYY-MM-DD" de hoy en México. new Date().toISOString() da el día UTC: desde las 18:00 MX ya es mañana. */
 export function hoyMx(): string {
   return new Date(Date.now() - OFFSET_MX_HORAS * HORA_MS).toISOString().slice(0, 10);

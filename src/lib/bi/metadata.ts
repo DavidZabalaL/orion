@@ -191,6 +191,27 @@ export const BI_DATASETS: DatasetMeta[] = [
         opciones: [{ valor: "Con checklist hoy", label: "Con checklist hoy" }, { valor: "Sin checklist hoy", label: "Sin checklist hoy" }],
       },
       {
+        id: "checklistDiarioHoy",
+        label: "Checklist diario de hoy",
+        tipo: "texto",
+        expr: `CASE WHEN u."estatus" = 'BAJA' THEN NULL
+          WHEN EXISTS (SELECT 1 FROM "Checklist" ck WHERE ck."numeroEconomico" = u."numeroEconomico" AND ck."tipo" = 'DIARIO'
+            AND ck."fecha" >= (date_trunc('day', NOW() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'UTC')
+          THEN 'Con checklist diario' ELSE 'Sin checklist diario' END`,
+        opciones: [{ valor: "Con checklist diario", label: "Con checklist diario" }, { valor: "Sin checklist diario", label: "Sin checklist diario" }],
+      },
+      {
+        id: "checklistSemanal",
+        label: "Checklist semanal de esta semana",
+        tipo: "texto",
+        // Semana = lunes 00:00 hora de México a hoy (date_trunc 'week' es ISO, empieza en lunes).
+        expr: `CASE WHEN u."estatus" = 'BAJA' THEN NULL
+          WHEN EXISTS (SELECT 1 FROM "Checklist" ck WHERE ck."numeroEconomico" = u."numeroEconomico" AND ck."tipo" = 'SEMANAL'
+            AND ck."fecha" >= (date_trunc('week', NOW() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'UTC')
+          THEN 'Con checklist semanal' ELSE 'Sin checklist semanal' END`,
+        opciones: [{ valor: "Con checklist semanal", label: "Con checklist semanal" }, { valor: "Sin checklist semanal", label: "Sin checklist semanal" }],
+      },
+      {
         id: "motivoIndisponibilidad",
         label: "Motivo de no disponibilidad",
         tipo: "texto",
@@ -1082,9 +1103,12 @@ export const BI_COMBINACIONES_SUGERIDAS: CombinacionGuardable[] = [
   { label: "Unidades por disponibilidad", dataset: "unidades", ejeX: "disponibilidad", ejeY: "disponibilidad", agregacion: "conteo", tipoGrafica: "pie" },
   { label: "Motivo de indisponibilidad", dataset: "unidades", ejeX: "motivoIndisponibilidad", ejeY: "motivoIndisponibilidad", agregacion: "conteo", tipoGrafica: "barras" },
   { label: "Unidades por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "proyecto", agregacion: "conteo", tipoGrafica: "barras" },
-  { label: "Unidades sin checklist hoy", dataset: "unidades", ejeX: "checklistHoy", ejeY: "checklistHoy", agregacion: "conteo", tipoGrafica: "contador", filtros: [{ campoId: "checklistHoy", valores: ["Sin checklist hoy"] }] },
-  { label: "Unidades sin checklist hoy por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "proyecto", agregacion: "conteo", tipoGrafica: "barras", filtros: [{ campoId: "checklistHoy", valores: ["Sin checklist hoy"] }] },
-  { label: "Unidades sin checklist hoy (lista)", dataset: "unidades", ejeX: "numeroEconomico", ejeY: "numeroEconomico", agregacion: "conteo", tipoGrafica: "barras", vistaPreferida: "tabla", filtros: [{ campoId: "checklistHoy", valores: ["Sin checklist hoy"] }] },
+  { label: "Checklists diarios de hoy (realizados vs. pendientes)", dataset: "unidades", ejeX: "checklistDiarioHoy", ejeY: "checklistDiarioHoy", agregacion: "conteo", tipoGrafica: "pie" },
+  { label: "Checklists semanales de esta semana (realizados vs. pendientes)", dataset: "unidades", ejeX: "checklistSemanal", ejeY: "checklistSemanal", agregacion: "conteo", tipoGrafica: "pie" },
+  { label: "Unidades sin checklist diario hoy por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "proyecto", agregacion: "conteo", tipoGrafica: "barras", filtros: [{ campoId: "checklistDiarioHoy", valores: ["Sin checklist diario"] }] },
+  { label: "Unidades sin checklist semanal esta semana por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "proyecto", agregacion: "conteo", tipoGrafica: "barras", filtros: [{ campoId: "checklistSemanal", valores: ["Sin checklist semanal"] }] },
+  { label: "Unidades sin checklist diario hoy (lista)", dataset: "unidades", ejeX: "numeroEconomico", ejeY: "numeroEconomico", agregacion: "conteo", tipoGrafica: "barras", vistaPreferida: "tabla", filtros: [{ campoId: "checklistDiarioHoy", valores: ["Sin checklist diario"] }] },
+  { label: "Unidades sin checklist semanal esta semana (lista)", dataset: "unidades", ejeX: "numeroEconomico", ejeY: "numeroEconomico", agregacion: "conteo", tipoGrafica: "barras", vistaPreferida: "tabla", filtros: [{ campoId: "checklistSemanal", valores: ["Sin checklist semanal"] }] },
   { label: "SLA de disponibilidad por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "slaDisponibilidad", agregacion: "promedio", tipoGrafica: "barras" },
   { label: "SLA de disponibilidad por unidad", dataset: "unidades", ejeX: "numeroEconomico", ejeY: "slaDisponibilidad", agregacion: "promedio", tipoGrafica: "puntos", orden: "valor_asc" },
   { label: "Disponibilidad por proyecto (avance)", dataset: "unidades", ejeX: "proyecto", ejeY: "unidadesDisponiblesConteo", ejeMeta: "unidadesConteo", agregacion: "suma", tipoGrafica: "avance", colorimetria: "positivo" },

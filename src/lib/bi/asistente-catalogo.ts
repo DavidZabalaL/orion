@@ -46,6 +46,7 @@ export const METRICAS_ASISTENTE: MetricaAsistente[] = [
   { id: "rendimiento_real", grupo: "Operación", descripcion: "Promedio de km/L por carga.", mejorSi: "alto", metrica: { ...bi("combustible", "rendimientoCalculado", "promedio"), nombre: "Rendimiento real" } },
   { id: "disponibilidad", grupo: "Operación", descripcion: "% del tiempo que la unidad estuvo disponible.", mejorSi: "alto", metrica: { tipo: "sla", nombre: "Disponibilidad" } },
   { id: "checklists", grupo: "Operación", descripcion: "Checklists diarios realizados.", mejorSi: "alto", metrica: { ...bi("checklist", "tipo", "conteo", [{ campoId: "tipo", valores: ["DIARIO"] }]), nombre: "Checklists diarios" } },
+  { id: "checklists_semanales", grupo: "Operación", descripcion: "Checklists semanales realizados.", mejorSi: "alto", metrica: { ...bi("checklist", "tipo", "conteo", [{ campoId: "tipo", valores: ["SEMANAL"] }]), nombre: "Checklists semanales" } },
   { id: "siniestros", grupo: "Operación", descripcion: "Siniestros registrados.", mejorSi: "bajo", metrica: { ...bi("siniestros", "numeroEconomico", "conteo"), nombre: "Siniestros" } },
   // ── Cruces (cociente entre dos fuentes) ──
   {
@@ -113,7 +114,7 @@ export const PREGUNTAS_ARMADAS: PreguntaArmada[] = [
   { pregunta: "¿Qué unidades rinden menos que su ficha?", filas: "unidad", metricas: ["rendimiento_real", "rendimiento_vs_ficha", "litros"], periodo: "mes_anterior" },
   { pregunta: "Gasto contra presupuesto por proyecto", filas: "proyecto", metricas: ["gasto_total", "presupuesto_ejercido"], periodo: "anio_actual" },
   { pregunta: "¿Cómo va este mes contra el anterior?", filas: "proyecto", metricas: ["gasto_total", "gasto_combustible", "casetas", "disponibilidad"], periodo: "mes_actual", compararContra: "periodo_anterior" },
-  { pregunta: "Disponibilidad, checklists y siniestros por proyecto", filas: "proyecto", metricas: ["disponibilidad", "checklists", "siniestros"], periodo: "mes_anterior" },
+  { pregunta: "Disponibilidad, checklists y siniestros por proyecto", filas: "proyecto", metricas: ["disponibilidad", "checklists", "checklists_semanales", "siniestros"], periodo: "mes_anterior" },
 ];
 
 const ROJO = "#dc2626";

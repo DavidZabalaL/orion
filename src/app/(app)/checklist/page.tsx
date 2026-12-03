@@ -13,7 +13,7 @@ import { ExportarChecklistModal } from "@/components/checklist/exportar-checklis
 import { GrupoSecciones, SeccionColapsable } from "@/components/ui/secciones-colapsables";
 import { requerirPermisoModulo, puedeUsarGaleriaChecklist, puedeIndicarApoyoOperador } from "@/lib/permisos";
 import { proyectosPermitidosParaModulo } from "@/lib/proyectos-usuario";
-import { inicioDeHoyMx as inicioDeHoy } from "@/lib/timezone";
+import { inicioDeHoyMx as inicioDeHoy, inicioDeSemanaMx } from "@/lib/timezone";
 import { resolverIdentidadTurno, mismaIdentidad } from "@/lib/identidad-turno";
 import { TIPO_VEHICULO_LABEL } from "@/lib/estatus";
 import type { TipoVehiculo } from "@/generated/prisma/enums";
@@ -52,7 +52,7 @@ export default async function ChecklistPage({
   const inicioHoy = inicioDeHoy();
   const fechaHoraActual = new Date().toISOString();
 
-  const [unidades, proyectos, checklistsDiarios, checklistsSemanales, checklistsCombustible, checklistsReporteFalla, sinCapturaHoy, indicadoresChecklist, precioPromedioLitroCombustible] = await Promise.all([
+  const [unidades, proyectos, checklistsDiarios, checklistsSemanales, checklistsCombustible, checklistsReporteFalla, sinCapturaHoy, indicadoresChecklist, precioPromedioLitroCombustible, semanalesSemana] = await Promise.all([
     prisma.unidad.findMany({
       where: { estatus: { not: "BAJA" }, ...filtroProyecto },
       select: {
@@ -116,7 +116,20 @@ export default async function ChecklistPage({
     }),
     obtenerIndicadoresChecklistSemanal(proyectosPermitidos),
     obtenerPrecioPromedioLitroCargaCombustible(),
+    prisma.checklist.findMany({
+      where: { tipo: "SEMANAL", fecha: { gte: inicioDeSemanaMx() }, unidad: { estatus: { not: "BAJA" }, ...filtroProyecto } },
+      distinct: ["numeroEconomico"],
+      select: { numeroEconomico: true },
+    }),
   ]);
+
+  // Resumen por tipo sobre las unidades permitidas que pasan el filtro elegido:
+  // diario = hoy, semanal = desde el lunes (hora de México).
+  const unidadesFiltradas = unidades.filter((u) => (!proyectoId || u.proyectoId === proyectoId) && (!tipoVehiculo || u.tipoVehiculo === tipoVehiculo));
+  const sinDiario = new Set(sinCapturaHoy.map((u) => u.numeroEconomico));
+  const conSemanal = new Set(semanalesSemana.map((c) => c.numeroEconomico));
+  const pendientesDiario = unidadesFiltradas.filter((u) => sinDiario.has(u.numeroEconomico)).length;
+  const pendientesSemanal = unidadesFiltradas.filter((u) => !conSemanal.has(u.numeroEconomico)).length;
 
   // De las unidades sin checklist hoy, solo alertar por las que sí se
   // movieron (según GPS) — una unidad que no se movió no tuvo actividad que
@@ -307,6 +320,14 @@ export default async function ChecklistPage({
       <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-md)", fontWeight: 600, color: "var(--sidebar-text-active)" }}>
         Total de checklists de hoy: {checklistsDiarios.length + checklistsSemanales.length + checklistsCombustible.length + checklistsReporteFalla.length}
       </p>
+      <div className="flex flex-wrap gap-x-6 gap-y-1 -mt-4" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text)" }}>
+        <span>
+          <strong style={{ color: "var(--sidebar-text-active)" }}>Diarios de hoy:</strong> {unidadesFiltradas.length - pendientesDiario} realizados · {pendientesDiario} pendientes
+        </span>
+        <span>
+          <strong style={{ color: "var(--sidebar-text-active)" }}>Semanales de esta semana:</strong> {unidadesFiltradas.length - pendientesSemanal} realizados · {pendientesSemanal} pendientes
+        </span>
+      </div>
 
       {/* Cada grupo se puede contraer (y "Contraer todo") para no hacer tan largo el scroll. */}
       <GrupoSecciones grupo="checklist">
