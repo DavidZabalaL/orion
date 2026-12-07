@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { Plus, Play, Trash2, Pencil } from "lucide-react";
+import { Plus, Play, Trash2, Pencil, CalendarClock } from "lucide-react";
 import { Table, EmptyState } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { fmtFechaHora } from "@/lib/formato";
@@ -45,14 +45,23 @@ export function PanelReportesLista({ reportes, proyectosDisponibles }: { reporte
 
   return (
     <div className="flex flex-col gap-4">
-      <button
-        type="button"
-        onClick={() => setMostrarCrear(true)}
-        className="flex items-center gap-2 rounded-md px-4 h-10 w-fit"
-        style={{ background: "var(--color-primary)", color: "#fff", fontFamily: "var(--font-ui)", fontSize: "var(--text-base)", fontWeight: 600 }}
-      >
-        <Plus size={16} /> Nuevo reporte
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <Link
+          href="/dashboards?generar=estatus-flota&programado=nuevo"
+          className="flex items-center gap-2 rounded-md px-4 h-10 w-fit"
+          style={{ background: "var(--color-primary)", color: "#fff", fontFamily: "var(--font-ui)", fontSize: "var(--text-base)", fontWeight: 600 }}
+        >
+          <CalendarClock size={16} /> Programar Estatus de flota
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMostrarCrear(true)}
+          className="flex items-center gap-2 rounded-md px-4 h-10 w-fit"
+          style={{ background: "var(--chip)", color: "var(--sidebar-text-active)", fontFamily: "var(--font-ui)", fontSize: "var(--text-base)", fontWeight: 600 }}
+        >
+          <Plus size={16} /> Nuevo reporte de tabla
+        </button>
+      </div>
 
       {reportes.length === 0 ? (
         <EmptyState>Sin reportes programados todavía.</EmptyState>
@@ -65,7 +74,7 @@ export function PanelReportesLista({ reportes, proyectosDisponibles }: { reporte
                 <div style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text)" }}>{r.creadoPorNombre} · {r.formato}</div>
               </td>
               <td className="px-4 py-3" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-base)", color: "var(--field-text)" }}>
-                {FRECUENCIA_LABEL[r.frecuencia]} · {r.hora}
+                {FRECUENCIA_LABEL[r.frecuencia]} · {r.hora.includes(":") ? r.hora : `${r.hora}:00`}
               </td>
               <td className="px-4 py-3" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--field-text)" }}>
                 {r.destinatarios.join(", ")}
@@ -104,7 +113,7 @@ export function PanelReportesLista({ reportes, proyectosDisponibles }: { reporte
                     </button>
                   ) : r.tipo === "estatus_flota" ? (
                     <Link
-                      href="/dashboards?generar=estatus-flota"
+                      href={`/dashboards?generar=estatus-flota&programado=${r.id}`}
                       title="Editar (abre el configurador de Estatus de flota)"
                       className="flex h-7 w-7 items-center justify-center rounded-md"
                       style={{ background: "var(--chip)", color: "var(--sidebar-text-active)" }}

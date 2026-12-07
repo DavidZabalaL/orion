@@ -44,6 +44,7 @@ export function DashboardsUnificado({
   tabInicial,
   configuracionesEstatusFlota,
   abrirEstatusFlota = false,
+  programadoEstatusFlota,
   comparacionesGuardadas,
   unidadesDisponibles,
   vistasAsistente,
@@ -57,6 +58,8 @@ export function DashboardsUnificado({
   configuracionesEstatusFlota: ConfigEstatusFlotaProgramado[];
   /** Abre el configurador de "Estatus de flota" al cargar (botón Editar de /reportes/programados). */
   abrirEstatusFlota?: boolean;
+  /** Id del programado a editar, o "nuevo" para programar uno — abre el modal en modo «Programar». */
+  programadoEstatusFlota?: string;
   comparacionesGuardadas: ComparacionGuardadaVista[];
   /** Unidades (no dadas de baja) de los proyectos que el rol puede ver, para el paso «¿De quién?» del Asistente. */
   unidadesDisponibles: UnidadSeleccionable[];
@@ -145,6 +148,7 @@ export function DashboardsUnificado({
             onClose={() => setMostrarEstatusFlota(false)}
             proyectosDisponibles={proyectosDisponibles}
             configuracionesIniciales={configuracionesEstatusFlota}
+            programacionId={programadoEstatusFlota}
             puedeEditar={puedeEditar}
             vistasDashboard={vistas.map((v) => ({ id: v.id, nombre: v.nombre }))}
           />

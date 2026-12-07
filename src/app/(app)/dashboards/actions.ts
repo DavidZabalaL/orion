@@ -17,7 +17,7 @@ import { enviarReporteEstatusFlotaHtml } from "@/lib/email";
 import { LABEL_MOTIVO } from "@/lib/reportes/estatus-flota-labels";
 import { TIPO_VEHICULO_LABEL } from "@/lib/estatus";
 import { parseFechaLocalMx, finDelDiaMx } from "@/lib/timezone";
-import type { MotivoIndisponibilidad } from "@/generated/prisma/enums";
+import type { MotivoIndisponibilidad, FrecuenciaReporte } from "@/generated/prisma/enums";
 import {
   obtenerDataset,
   obtenerCampo,
@@ -431,8 +431,11 @@ export type ConfigEstatusFlotaProgramado = {
   nombre: string;
   proyectoIds: string[];
   hora: string;
-  /** Día de la semana: 0 = domingo … 6 = sábado (getUTCDay, hora México). */
+  frecuencia: FrecuenciaReporte;
+  /** Día de la semana: 0 = domingo … 6 = sábado (getUTCDay, hora México). Solo SEMANAL. */
   diaSemana: number;
+  /** Día del mes (1-31). Solo MENSUAL. */
+  diaMes: number;
   /** Ventana de datos que cubre cada envío, en días hacia atrás (ej. 7, 15, 30, 60, 90). */
   periodoDias: number;
   destinatarios: string[];
@@ -455,22 +458,23 @@ const TIPO_ESTATUS_FLOTA = "estatus_flota";
 const MAX_CAMPOS_EXTRA = 18;
 
 /**
- * Envío automático semanal — uno o más ReporteProgramado (tipo "estatus_flota"),
- * administrados desde este modal en vez de listarse en /reportes/generador
- * (a pedido explícito: no debe verse como un módulo aparte). Cada uno corre el
- * día de la semana configurado, igual que cualquier otro reporte SEMANAL de la
- * plataforma (ver src/app/api/cron/reportes-programados/route.ts). No hay
- * límite de cuántos puede haber — el cron ya itera todos los ReporteProgramado
- * vencidos por id, sin asumir que solo existe uno.
+ * Envíos automáticos — uno o más ReporteProgramado (tipo "estatus_flota"),
+ * cada uno con su configuración completa (secciones, datos adicionales,
+ * dashboards, proyectos) y su propia frecuencia diaria/semanal/mensual. Se
+ * crean y editan en EstatusFlotaModal y se listan en /reportes/programados;
+ * el cron los itera todos (ver src/app/api/cron/reportes-programados/route.ts).
  */
-const PERIODOS_DIAS_VALIDOS = [7, 15, 30, 60, 90];
+const PERIODOS_DIAS_VALIDOS = [1, 7, 15, 30, 60, 90];
+const FRECUENCIAS_VALIDAS: FrecuenciaReporte[] = ["DIARIO", "SEMANAL", "MENSUAL"];
 
 export async function guardarProgramacionEstatusFlota(input: {
   id: string | null;
   nombre: string;
   proyectoIds: string[];
   hora: string;
+  frecuencia: FrecuenciaReporte;
   diaSemana: number;
+  diaMes: number;
   periodoDias: number;
   destinatarios: string[];
   activo: boolean;
@@ -487,9 +491,18 @@ export async function guardarProgramacionEstatusFlota(input: {
   }
 
   const nombre = input.nombre.trim() || "Estatus semanal de flota";
+  if (!FRECUENCIAS_VALIDAS.includes(input.frecuencia)) return { ok: false, error: "Frecuencia inválida." };
   if (!Number.isInteger(input.diaSemana) || input.diaSemana < 0 || input.diaSemana > 6) {
     return { ok: false, error: "Día de la semana inválido." };
   }
+  if (!Number.isInteger(input.diaMes) || input.diaMes < 1 || input.diaMes > 31) {
+    return { ok: false, error: "Día del mes inválido." };
+  }
+  if (!/^\d{2}$/.test(input.hora) || Number(input.hora) > 23) return { ok: false, error: "Hora inválida." };
+  const destinatarios = input.destinatarios.map((d) => d.trim()).filter(Boolean);
+  if (destinatarios.length === 0) return { ok: false, error: "Indica al menos un destinatario." };
+  const invalidos = destinatarios.filter((d) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d));
+  if (invalidos.length > 0) return { ok: false, error: `Correo(s) inválido(s): ${invalidos.join(", ")}` };
   if (!PERIODOS_DIAS_VALIDOS.includes(input.periodoDias)) {
     return { ok: false, error: "Periodo de datos inválido." };
   }
@@ -537,11 +550,12 @@ export async function guardarProgramacionEstatusFlota(input: {
       vistaDashboardId,
       vistaDashboardIds,
     },
-    destinatarios: input.destinatarios,
+    destinatarios,
     hora: input.hora,
     diaSemana: input.diaSemana,
+    diaMes: input.diaMes,
     periodoDias: input.periodoDias,
-    frecuencia: "SEMANAL" as const,
+    frecuencia: input.frecuencia,
     formato: "PDF" as const,
     activo: input.activo,
     creadoPorId: session.user.id,
@@ -552,28 +566,10 @@ export async function guardarProgramacionEstatusFlota(input: {
       ? await prisma.reporteProgramado.update({ where: { id: input.id }, data })
       : await prisma.reporteProgramado.create({ data });
     revalidatePath("/dashboards");
+    revalidatePath("/reportes/programados");
     return { ok: true, id: fila.id };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "No se pudo guardar la programación." };
-  }
-}
-
-export async function eliminarProgramacionEstatusFlota(id: string): Promise<ResultadoSimple> {
-  if (!(await tienePermisoModulo("M", "editar"))) {
-    return { ok: false, error: "No tienes permiso para eliminar el envío automático." };
-  }
-  const session = await auth();
-  const existente = await prisma.reporteProgramado.findFirst({ where: { id, tipo: TIPO_ESTATUS_FLOTA }, select: { creadoPorId: true } });
-  if (!existente) return { ok: false, error: "La programación ya no existe." };
-  if (existente.creadoPorId !== session?.user?.id && !(await esRolGlobal())) {
-    return { ok: false, error: "Solo quien creó esta programación o un Administrador puede eliminarla." };
-  }
-  try {
-    await prisma.reporteProgramado.deleteMany({ where: { id, tipo: TIPO_ESTATUS_FLOTA } });
-    revalidatePath("/dashboards");
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "No se pudo eliminar la programación." };
   }
 }
 

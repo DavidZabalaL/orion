@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { X, FileDown, Mail, Loader2, CheckCircle2, Plus, ChevronUp, ChevronDown, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { X, FileDown, Mail, Loader2, CheckCircle2, Plus, ChevronUp, ChevronDown } from "lucide-react";
 import {
   obtenerDatosEstatusFlota,
   enviarEstatusFlotaAhora,
   guardarProgramacionEstatusFlota,
-  eliminarProgramacionEstatusFlota,
   type ConfigEstatusFlotaProgramado,
 } from "@/app/(app)/dashboards/actions";
 import { BI_DATASETS } from "@/lib/bi/metadata";
@@ -77,6 +77,7 @@ const DIAS_SEMANA = [
 const MAX_CAMPOS_EXTRA = 18;
 
 const PERIODOS_DIAS = [
+  { value: 1, label: "Día anterior" },
   { value: 7, label: "Últimos 7 días" },
   { value: 15, label: "Últimos 15 días" },
   { value: 30, label: "Últimos 30 días" },
@@ -106,53 +107,11 @@ const labelStyle: React.CSSProperties = {
   marginBottom: 6,
 };
 
-/**
- * Un envío automático guardado (o aún sin guardar, `id: null`) — cada uno con
- * su propio nombre, proyectos, día/hora/periodo, destinatarios y estatus.
- * `destinatarios` se edita como texto libre (no el array ya separado) por lo
- * mismo que el campo de destinatarios de arriba: separar por coma en cada
- * tecleo borraría lo que se está escribiendo después de una coma.
- */
-type ProgramacionItem = Omit<ConfigEstatusFlotaProgramado, "destinatarios"> & {
-  /** Clave local estable para el `key` de React mientras no tiene `id` (aún no se guarda) — nunca se envía al servidor. */
-  claveLocal: string;
-  destinatariosTexto: string;
-};
-
-let contadorClaveLocal = 0;
-function nuevaProgramacion(base: {
-  proyectoIds: string[];
-  camposExtra: CampoExtraSeleccionado[];
-  ordenSecciones: SeccionReporteId[];
-  seccionesOcultas: SeccionReporteId[];
-  incluirGeneral: boolean;
-  vistaDashboardId: string | null;
-  vistaDashboardIds: string[];
-}): ProgramacionItem {
-  contadorClaveLocal += 1;
-  return {
-    claveLocal: `nueva-${contadorClaveLocal}`,
-    id: null,
-    nombre: "",
-    proyectoIds: base.proyectoIds,
-    hora: "08",
-    diaSemana: 1,
-    periodoDias: 7,
-    destinatariosTexto: "",
-    activo: true,
-    camposExtra: base.camposExtra,
-    ordenSecciones: base.ordenSecciones,
-    seccionesOcultas: base.seccionesOcultas,
-    incluirGeneral: base.incluirGeneral,
-    vistaDashboardId: base.vistaDashboardId,
-    vistaDashboardIds: base.vistaDashboardIds,
-  };
-}
-
 export function EstatusFlotaModal({
   onClose,
   proyectosDisponibles,
   configuracionesIniciales,
+  programacionId,
   puedeEditar,
   vistasDashboard,
 }: {
@@ -161,39 +120,45 @@ export function EstatusFlotaModal({
   /** Vistas guardadas de "Mis dashboards" que se pueden incluir en el reporte. */
   vistasDashboard: { id: string; nombre: string }[];
   configuracionesIniciales: ConfigEstatusFlotaProgramado[];
+  /** Id del programado a editar, o "nuevo" — abre directo en «Programar». */
+  programacionId?: string;
   puedeEditar: boolean;
 }) {
-  const primera = configuracionesIniciales[0];
+  // Cada programado guarda su configuración completa: al editar uno se carga tal cual; sin id, el formulario arranca limpio.
+  const editando = configuracionesIniciales.find((c) => c.id === programacionId);
   const [seleccionados, setSeleccionados] = useState<string[]>(() =>
-    (primera?.proyectoIds ?? []).filter((id) => proyectosDisponibles.some((p) => p.id === id))
+    (editando?.proyectoIds ?? []).filter((id) => proyectosDisponibles.some((p) => p.id === id))
   );
   const [desde, setDesde] = useState(hoyISO(-7));
   const [hasta, setHasta] = useState(hoyISO());
-  const [destinatarios, setDestinatarios] = useState(primera?.destinatarios.join(", ") ?? "");
-  const [camposExtra, setCamposExtra] = useState<CampoExtraSeleccionado[]>(primera?.camposExtra ?? []);
+  const [destinatarios, setDestinatarios] = useState(editando?.destinatarios.join(", ") ?? "");
+  const [camposExtra, setCamposExtra] = useState<CampoExtraSeleccionado[]>(editando?.camposExtra ?? []);
   const [mostrarSelectorCampos, setMostrarSelectorCampos] = useState(false);
-  const [ordenSecciones, setOrdenSecciones] = useState<SeccionReporteId[]>(primera?.ordenSecciones ?? ORDEN_SECCIONES_DEFAULT);
-  const [seccionesOcultas, setSeccionesOcultas] = useState<SeccionReporteId[]>(primera?.seccionesOcultas ?? []);
-  const [incluirGeneral, setIncluirGeneral] = useState(primera?.incluirGeneral ?? true);
+  const [ordenSecciones, setOrdenSecciones] = useState<SeccionReporteId[]>(editando?.ordenSecciones ?? ORDEN_SECCIONES_DEFAULT);
+  const [seccionesOcultas, setSeccionesOcultas] = useState<SeccionReporteId[]>(editando?.seccionesOcultas ?? []);
+  const [incluirGeneral, setIncluirGeneral] = useState(editando?.incluirGeneral ?? true);
   const [vistaDashboardIds, setVistaDashboardIds] = useState<string[]>(() => {
-    if (primera?.vistaDashboardIds && primera.vistaDashboardIds.length > 0) {
-      return primera.vistaDashboardIds.filter((id) => vistasDashboard.some((v) => v.id === id));
+    if (editando?.vistaDashboardIds && editando.vistaDashboardIds.length > 0) {
+      return editando.vistaDashboardIds.filter((id) => vistasDashboard.some((v) => v.id === id));
     }
-    if (primera?.vistaDashboardId && vistasDashboard.some((v) => v.id === primera.vistaDashboardId)) {
-      return [primera.vistaDashboardId];
+    if (editando?.vistaDashboardId && vistasDashboard.some((v) => v.id === editando.vistaDashboardId)) {
+      return [editando.vistaDashboardId];
     }
     return [];
   });
 
-  const [programaciones, setProgramaciones] = useState<ProgramacionItem[]>(
-    configuracionesIniciales.map((c) => {
-      const { destinatarios, ...resto } = c;
-      return { ...resto, claveLocal: c.id!, destinatariosTexto: destinatarios.join(", ") };
-    })
-  );
-  const [guardandoIdx, setGuardandoIdx] = useState<number | null>(null);
-  const [eliminandoIdx, setEliminandoIdx] = useState<number | null>(null);
-  const [mensajePorIdx, setMensajePorIdx] = useState<Record<number, { tipo: "ok" | "error"; texto: string }>>({});
+  const [modo, setModo] = useState<"ahora" | "programar">(programacionId && puedeEditar ? "programar" : "ahora");
+  const [programacion, setProgramacion] = useState({
+    id: editando?.id ?? null,
+    nombre: editando?.nombre ?? "",
+    frecuencia: editando?.frecuencia ?? ("SEMANAL" as ConfigEstatusFlotaProgramado["frecuencia"]),
+    diaSemana: editando?.diaSemana ?? 1,
+    diaMes: editando?.diaMes ?? 1,
+    hora: editando?.hora ?? "08",
+    periodoDias: editando?.periodoDias ?? 7,
+    activo: editando?.activo ?? true,
+  });
+  const [guardando, setGuardando] = useState(false);
 
   const [descargando, setDescargando] = useState(false);
   const [enviando, setEnviando] = useState(false);
@@ -352,78 +317,32 @@ export function EstatusFlotaModal({
     setMensaje(res.ok ? { tipo: "ok", texto: "Correo enviado." } : { tipo: "error", texto: res.error ?? "No se pudo enviar." });
   }
 
-  function agregarProgramacion() {
-    setProgramaciones((prev) => [
-      ...prev,
-      nuevaProgramacion({
-        proyectoIds: seleccionados,
-        camposExtra,
-        ordenSecciones,
-        seccionesOcultas,
-        incluirGeneral,
-        vistaDashboardId: vistaDashboardIds[0] ?? null,
-        vistaDashboardIds,
-      }),
-    ]);
-  }
-
-  function actualizarProgramacion(idx: number, patch: Partial<ProgramacionItem>) {
-    setProgramaciones((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
-  }
-
-  async function guardarProgramacion(idx: number) {
-    const item = programaciones[idx];
-    if (!item) return;
-    setMensajePorIdx((prev) => { const c = { ...prev }; delete c[idx]; return c; });
-    const listaDestinatarios = item.destinatariosTexto.split(",").map((d) => d.trim()).filter(Boolean);
-    if (listaDestinatarios.length === 0) {
-      setMensajePorIdx((prev) => ({ ...prev, [idx]: { tipo: "error", texto: "Indica al menos un destinatario." } }));
+  async function guardarProgramacion() {
+    if (!incluirGeneral && seleccionados.length === 0 && vistaDashboardIds.length === 0) {
+      setMensaje({ tipo: "error", texto: "Elige al menos un dashboard, un proyecto o incluye el resumen general." });
       return;
     }
-    if (!item.incluirGeneral && item.proyectoIds.length === 0 && vistaDashboardIds.length === 0) {
-      setMensajePorIdx((prev) => ({ ...prev, [idx]: { tipo: "error", texto: "Elige al menos un dashboard, un proyecto o incluye el resumen general." } }));
-      return;
-    }
-    setGuardandoIdx(idx);
+    setGuardando(true);
+    setMensaje(null);
     const res = await guardarProgramacionEstatusFlota({
-      id: item.id,
-      nombre: item.nombre,
-      proyectoIds: item.proyectoIds,
-      hora: item.hora,
-      diaSemana: item.diaSemana,
-      periodoDias: item.periodoDias,
-      destinatarios: listaDestinatarios,
-      activo: item.activo,
-      // Datos adicionales y orden de secciones se editan solo arriba (compartidos
-      // por todos los envíos); la copia del item quedaría desactualizada.
+      ...programacion,
+      proyectoIds: seleccionados,
+      destinatarios: destinatarios.split(","),
       camposExtra,
       ordenSecciones,
       seccionesOcultas,
-      incluirGeneral: item.incluirGeneral,
+      incluirGeneral,
       vistaDashboardId: vistaDashboardIds[0] ?? null,
       vistaDashboardIds,
     });
-    setGuardandoIdx(null);
-    if (res.ok) {
-      // Guarda el id real que devolvió el create para que un siguiente guardado
-      // de este mismo item actualice esa fila en vez de crear una nueva.
-      setProgramaciones((prev) => prev.map((p, i) => (i === idx ? { ...p, id: res.id } : p)));
-    }
-    setMensajePorIdx((prev) => ({ ...prev, [idx]: res.ok ? { tipo: "ok", texto: "Guardado." } : { tipo: "error", texto: res.error ?? "No se pudo guardar." } }));
-  }
-
-  async function eliminarProgramacion(idx: number) {
-    const item = programaciones[idx];
-    if (!item) return;
-    if (!item.id) {
-      setProgramaciones((prev) => prev.filter((_, i) => i !== idx));
+    setGuardando(false);
+    if (!res.ok) {
+      setMensaje({ tipo: "error", texto: res.error });
       return;
     }
-    setEliminandoIdx(idx);
-    const res = await eliminarProgramacionEstatusFlota(item.id);
-    setEliminandoIdx(null);
-    if (res.ok) setProgramaciones((prev) => prev.filter((_, i) => i !== idx));
-    else setMensajePorIdx((prev) => ({ ...prev, [idx]: { tipo: "error", texto: res.error ?? "No se pudo eliminar." } }));
+    // Con el id real, un segundo guardado actualiza la misma fila en vez de crear otra.
+    setProgramacion((p) => ({ ...p, id: res.id }));
+    setMensaje({ tipo: "ok", texto: "Reporte programado guardado." });
   }
 
   return (
@@ -447,7 +366,7 @@ export function EstatusFlotaModal({
         )}
         <div className="flex items-center justify-between px-5 py-4 border-b" style={{ borderColor: "var(--field-border)" }}>
           <h2 style={{ fontFamily: "var(--font)", fontSize: "var(--text-lg)", fontWeight: 600, color: "var(--sidebar-text-active)" }}>
-            Generar reporte
+            {programacion.id ? "Editar reporte programado" : "Generar reporte"}
           </h2>
           <button onClick={onClose} style={{ color: "var(--sidebar-text)" }}>
             <X className="w-5 h-5" />
@@ -737,43 +656,158 @@ export function EstatusFlotaModal({
             </p>
           </div>
 
-          <div className="flex gap-3">
-            <div className="flex-1">
-              <label style={labelStyle}>Desde</label>
-              <input type="date" value={desde} max={hasta} onChange={(e) => setDesde(e.target.value)} style={fieldStyle} />
+          {puedeEditar && (
+            <div className="flex gap-1 rounded-lg p-1" style={{ background: "var(--chip)" }} role="tablist">
+              {([["ahora", "Enviar una vez"], ["programar", "Programar envío"]] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={modo === id}
+                  onClick={() => { setModo(id); setMensaje(null); }}
+                  className="flex-1 rounded-md px-3 py-1.5"
+                  style={{
+                    background: modo === id ? "var(--panel-bg)" : "transparent",
+                    color: "var(--sidebar-text-active)",
+                    fontFamily: "var(--font-ui)",
+                    fontSize: "var(--text-sm)",
+                    fontWeight: modo === id ? 600 : 400,
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            <div className="flex-1">
-              <label style={labelStyle}>Hasta</label>
-              <input type="date" value={hasta} min={desde} max={hoyISO()} onChange={(e) => setHasta(e.target.value)} style={fieldStyle} />
-            </div>
-          </div>
+          )}
 
-          <div className="flex gap-2">
-            <button
-              onClick={descargar}
-              disabled={descargando}
-              className="flex flex-1 items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg disabled:opacity-50"
-              style={{ background: "var(--chip)", color: "var(--sidebar-text-active)", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
-            >
-              {descargando ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-              Descargar PDF
-            </button>
-          </div>
+          {modo === "ahora" ? (
+            <>
+              <div className="flex gap-3">
+                <div className="flex-1">
+                  <label style={labelStyle}>Desde</label>
+                  <input type="date" value={desde} max={hasta} onChange={(e) => setDesde(e.target.value)} style={fieldStyle} />
+                </div>
+                <div className="flex-1">
+                  <label style={labelStyle}>Hasta</label>
+                  <input type="date" value={hasta} min={desde} max={hoyISO()} onChange={(e) => setHasta(e.target.value)} style={fieldStyle} />
+                </div>
+              </div>
 
-          <div>
-            <label style={labelStyle}>Destinatarios (separados por coma)</label>
-            <input value={destinatarios} onChange={(e) => setDestinatarios(e.target.value)} placeholder="nombre@grupokabat.com" style={fieldStyle} />
-          </div>
+              <button
+                onClick={descargar}
+                disabled={descargando}
+                className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg disabled:opacity-50"
+                style={{ background: "var(--chip)", color: "var(--sidebar-text-active)", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
+              >
+                {descargando ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+                Descargar PDF
+              </button>
 
-          <button
-            onClick={enviarAhora}
-            disabled={enviando}
-            className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg disabled:opacity-50 w-fit"
-            style={{ background: "var(--color-primary)", color: "#fff", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
-          >
-            {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
-            Enviar por correo ahora
-          </button>
+              <div>
+                <label style={labelStyle}>Destinatarios (separados por coma)</label>
+                <input value={destinatarios} onChange={(e) => setDestinatarios(e.target.value)} placeholder="nombre@grupokabat.com" style={fieldStyle} />
+              </div>
+
+              <button
+                onClick={enviarAhora}
+                disabled={enviando}
+                className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg disabled:opacity-50 w-fit"
+                style={{ background: "var(--color-primary)", color: "#fff", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
+              >
+                {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
+                Enviar por correo ahora
+              </button>
+            </>
+          ) : (
+            <>
+              <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text)" }}>
+                Se guarda todo lo de arriba (resumen general, dashboards, proyectos, datos adicionales y secciones) junto con esta programación. Cada envío cubre el periodo elegido, cerrado al día anterior.
+              </p>
+              <div>
+                <label style={labelStyle}>Nombre</label>
+                <input
+                  value={programacion.nombre}
+                  onChange={(e) => setProgramacion((p) => ({ ...p, nombre: e.target.value }))}
+                  placeholder="Ej. Estatus semanal de flota"
+                  style={{ ...fieldStyle, fontWeight: 600 }}
+                />
+              </div>
+              <div>
+                <label style={labelStyle}>Destinatarios (separados por coma)</label>
+                <input value={destinatarios} onChange={(e) => setDestinatarios(e.target.value)} placeholder="nombre@grupokabat.com" style={fieldStyle} />
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <div className="min-w-[140px] flex-1">
+                  <label style={labelStyle}>Frecuencia</label>
+                  <select
+                    value={programacion.frecuencia}
+                    onChange={(e) => setProgramacion((p) => ({ ...p, frecuencia: e.target.value as typeof p.frecuencia }))}
+                    style={fieldStyle}
+                  >
+                    <option value="DIARIO">Diario</option>
+                    <option value="SEMANAL">Semanal</option>
+                    <option value="MENSUAL">Mensual</option>
+                  </select>
+                </div>
+                {programacion.frecuencia === "SEMANAL" && (
+                  <div className="min-w-[140px] flex-1">
+                    <label style={labelStyle}>Día de la semana</label>
+                    <select value={programacion.diaSemana} onChange={(e) => setProgramacion((p) => ({ ...p, diaSemana: Number(e.target.value) }))} style={fieldStyle}>
+                      {DIAS_SEMANA.map((d) => (
+                        <option key={d.value} value={d.value}>{d.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {programacion.frecuencia === "MENSUAL" && (
+                  <div className="min-w-[140px] flex-1">
+                    <label style={labelStyle}>Día del mes</label>
+                    <select value={programacion.diaMes} onChange={(e) => setProgramacion((p) => ({ ...p, diaMes: Number(e.target.value) }))} style={fieldStyle}>
+                      {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="min-w-[120px] flex-1">
+                  <label style={labelStyle}>Hora (México)</label>
+                  <input
+                    type="time"
+                    step={3600}
+                    value={`${programacion.hora.padStart(2, "0")}:00`}
+                    onChange={(e) => setProgramacion((p) => ({ ...p, hora: e.target.value.split(":")[0] || p.hora }))}
+                    style={fieldStyle}
+                  />
+                </div>
+                <div className="min-w-[160px] flex-1">
+                  <label style={labelStyle}>Periodo de datos</label>
+                  <select value={programacion.periodoDias} onChange={(e) => setProgramacion((p) => ({ ...p, periodoDias: Number(e.target.value) }))} style={fieldStyle}>
+                    {PERIODOS_DIAS.map((p) => (
+                      <option key={p.value} value={p.value}>{p.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <label className="flex items-center gap-2" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text-active)" }}>
+                <input type="checkbox" checked={programacion.activo} onChange={(e) => setProgramacion((p) => ({ ...p, activo: e.target.checked }))} />
+                Activo
+              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  onClick={guardarProgramacion}
+                  disabled={guardando}
+                  className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg disabled:opacity-50 w-fit"
+                  style={{ background: "var(--color-primary)", color: "#fff", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
+                >
+                  {guardando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  {programacion.id ? "Guardar cambios" : "Programar reporte"}
+                </button>
+                <Link href="/reportes/programados" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--color-primary)" }}>
+                  Ver reportes programados →
+                </Link>
+              </div>
+            </>
+          )}
 
           {mensaje && (
             <p
@@ -787,143 +821,6 @@ export function EstatusFlotaModal({
               {mensaje.texto}
             </p>
           )}
-
-          {puedeEditar && (
-            <div className="flex flex-col gap-3">
-              <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--sidebar-text-active)" }}>
-                Envíos automáticos
-              </p>
-              <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text)" }}>
-                Cada envío tiene su propio día, hora, periodo de datos, proyectos y destinatarios — puedes tener más de uno (ej. uno semanal para toda la flota y otro mensual solo para un proyecto). Todos usan los mismos &ldquo;Dashboards a incluir&rdquo;, &ldquo;Datos adicionales&rdquo; y &ldquo;Orden de las secciones&rdquo; de arriba; las fechas Desde/Hasta de arriba solo aplican a la descarga o el envío inmediato.
-              </p>
-
-              {programaciones.map((item, idx) => {
-                const todosSeleccionadosItem = proyectosDisponibles.length > 0 && item.proyectoIds.length === proyectosDisponibles.length;
-                const msg = mensajePorIdx[idx];
-                return (
-                  <div key={item.claveLocal} className="rounded-xl p-4 flex flex-col gap-3" style={{ background: "var(--chip)" }}>
-                    <div className="flex items-start justify-between gap-2">
-                      <input
-                        value={item.nombre}
-                        onChange={(e) => actualizarProgramacion(idx, { nombre: e.target.value })}
-                        placeholder="Nombre de este envío (ej. Estatus semanal de flota)"
-                        style={{ ...fieldStyle, fontWeight: 600 }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => eliminarProgramacion(idx)}
-                        disabled={eliminandoIdx === idx}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg disabled:opacity-50"
-                        style={{ background: "var(--panel-bg)", color: "var(--color-status-escena)" }}
-                        title="Eliminar este envío automático"
-                      >
-                        {eliminandoIdx === idx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                      </button>
-                    </div>
-
-                    <label className="flex items-center gap-2" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text-active)" }}>
-                      <input type="checkbox" checked={item.activo} onChange={(e) => actualizarProgramacion(idx, { activo: e.target.checked })} />
-                      Activo
-                    </label>
-
-                    <label className="flex items-center gap-2" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text-active)" }}>
-                      <input type="checkbox" checked={item.incluirGeneral} onChange={(e) => actualizarProgramacion(idx, { incluirGeneral: e.target.checked })} />
-                      Incluir resumen general (toda la plataforma)
-                    </label>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label style={{ ...labelStyle, marginBottom: 0 }}>Proyectos a desglosar (opcional)</label>
-                        <button
-                          type="button"
-                          onClick={() => actualizarProgramacion(idx, { proyectoIds: todosSeleccionadosItem ? [] : proyectosDisponibles.map((p) => p.id) })}
-                          style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--color-primary)", background: "none", border: "none", cursor: "pointer" }}
-                        >
-                          {todosSeleccionadosItem ? "Quitar selección" : "Seleccionar todos"}
-                        </button>
-                      </div>
-                      <div className="flex flex-col gap-1 pl-1 max-h-28 overflow-y-auto rounded-md p-1.5" style={{ background: "var(--panel-bg)" }}>
-                        {proyectosDisponibles.map((p) => (
-                          <label key={p.id} className="flex items-center gap-2" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text-active)" }}>
-                            <input
-                              type="checkbox"
-                              checked={item.proyectoIds.includes(p.id)}
-                              onChange={() => actualizarProgramacion(idx, { proyectoIds: item.proyectoIds.includes(p.id) ? item.proyectoIds.filter((x) => x !== p.id) : [...item.proyectoIds, p.id] })}
-                            />
-                            {p.nombre}
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label style={labelStyle}>Destinatarios (separados por coma)</label>
-                      <input
-                        value={item.destinatariosTexto}
-                        onChange={(e) => actualizarProgramacion(idx, { destinatariosTexto: e.target.value })}
-                        placeholder="nombre@grupokabat.com"
-                        style={fieldStyle}
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                      <div className="max-w-[180px]">
-                        <label style={labelStyle}>Día de la semana</label>
-                        <select value={item.diaSemana} onChange={(e) => actualizarProgramacion(idx, { diaSemana: Number(e.target.value) })} style={fieldStyle}>
-                          {DIAS_SEMANA.map((d) => (
-                            <option key={d.value} value={d.value}>{d.label}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="max-w-[160px]">
-                        <label style={labelStyle}>Hora (México)</label>
-                        <input
-                          type="time"
-                          value={`${item.hora.padStart(2, "0")}:00`}
-                          onChange={(e) => actualizarProgramacion(idx, { hora: e.target.value.split(":")[0] })}
-                          style={fieldStyle}
-                        />
-                      </div>
-                      <div className="max-w-[200px]">
-                        <label style={labelStyle}>Periodo de datos</label>
-                        <select value={item.periodoDias} onChange={(e) => actualizarProgramacion(idx, { periodoDias: Number(e.target.value) })} style={fieldStyle}>
-                          {PERIODOS_DIAS.map((p) => (
-                            <option key={p.value} value={p.value}>{p.label}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => guardarProgramacion(idx)}
-                      disabled={guardandoIdx === idx}
-                      className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg disabled:opacity-50 w-fit"
-                      style={{ background: "var(--panel-bg)", color: "var(--sidebar-text-active)", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
-                    >
-                      {guardandoIdx === idx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                      Guardar este envío
-                    </button>
-
-                    {msg && (
-                      <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: msg.tipo === "ok" ? "var(--color-status-cerrado)" : "var(--color-error)" }}>
-                        {msg.texto}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-
-              <button
-                type="button"
-                onClick={agregarProgramacion}
-                className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg w-fit"
-                style={{ background: "var(--chip)", color: "var(--sidebar-text-active)", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
-              >
-                <Plus className="w-4 h-4" /> Agregar otro envío automático
-              </button>
-            </div>
-          )}
-
         </div>
       </div>
     </div>

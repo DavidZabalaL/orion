@@ -17,10 +17,10 @@ export const dynamic = "force-dynamic";
 export default async function DashboardsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; generar?: string }>;
+  searchParams: Promise<{ tab?: string; generar?: string; programado?: string }>;
 }) {
   await requerirPermisoModulo("M");
-  const { tab, generar } = await searchParams;
+  const { tab, generar, programado } = await searchParams;
 
   const proyectosPermitidos = await proyectosPermitidosParaModulo("M");
   const [vistasDb, puedeEditar, proyectosDisponibles, metricas, reportesEstatusFlota, rolesDb, session, asignados, comparacionesDb, unidadesDisponibles] = await Promise.all([
@@ -71,7 +71,9 @@ export default async function DashboardsPage({
       nombre: r.nombre,
       proyectoIds: filtros?.proyectoIds ?? [],
       hora: r.hora,
+      frecuencia: r.frecuencia,
       diaSemana: r.diaSemana,
+      diaMes: r.diaMes,
       periodoDias: r.periodoDias,
       destinatarios: Array.isArray(r.destinatarios) ? (r.destinatarios as string[]) : [],
       activo: r.activo,
@@ -139,6 +141,7 @@ export default async function DashboardsPage({
       tabInicial={tab === "propios" || tab === "explorador" || tab === "comparador" ? tab : "asistente"}
       configuracionesEstatusFlota={configuracionesEstatusFlota}
       abrirEstatusFlota={generar === "estatus-flota"}
+      programadoEstatusFlota={generar === "estatus-flota" ? programado : undefined}
       // Las vistas del Asistente son personales: no se listan en el Comparador y cada quien ve solo las suyas.
       comparacionesGuardadas={comparaciones.filter((c) => c.config.origen !== "asistente")}
       vistasAsistente={comparaciones.filter((c) => c.config.origen === "asistente" && c.creadoPorId === session?.user?.id)}
