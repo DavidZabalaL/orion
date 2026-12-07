@@ -58,6 +58,7 @@ export default async function DashboardsPage({
       ordenSecciones?: unknown;
       seccionesOcultas?: unknown;
       incluirGeneral?: boolean;
+      incluirHoy?: boolean;
       vistaDashboardId?: string | null;
       vistaDashboardIds?: string[] | null;
     } | null;
@@ -82,6 +83,7 @@ export default async function DashboardsPage({
       seccionesOcultas: sanearSeccionesOcultas(filtros?.seccionesOcultas),
       // Configuraciones guardadas antes de este campo no lo tienen — se asumen "sí" (comportamiento previo).
       incluirGeneral: filtros?.incluirGeneral ?? true,
+      incluirHoy: filtros?.incluirHoy === true,
       vistaDashboardId: filtros?.vistaDashboardId ?? vistaDashboardIds[0] ?? null,
       vistaDashboardIds,
     };

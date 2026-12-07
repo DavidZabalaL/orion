@@ -247,9 +247,11 @@ export async function enviarReporteEstatusFlotaHtml({
   destinatarios,
   html,
   imagenesInline = [],
+  asunto = "Reporte programado — Estatus de flota",
 }: {
   destinatarios: string[];
   html: string;
+  asunto?: string;
   /** Gráficas de la vista de dashboard incluida — referenciadas en el HTML como cid:<contentId>. */
   imagenesInline?: { filename: string; content: Buffer; contentId: string }[];
 }): Promise<ResultadoEnvioCorreo> {
@@ -262,7 +264,7 @@ export async function enviarReporteEstatusFlotaHtml({
     await enviarConReintento({
       from: process.env.EMAIL_FROM ?? EMAIL_FROM_DEFAULT,
       to: destinatarios,
-      subject: "Reporte programado — Estatus de flota",
+      subject: asunto,
       html,
       attachments: imagenesInline.length > 0 ? imagenesInline : undefined,
     });

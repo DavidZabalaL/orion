@@ -448,6 +448,8 @@ export type ConfigEstatusFlotaProgramado = {
   seccionesOcultas: SeccionReporteId[];
   /** Incluir el bloque de alcance global (todo lo permitido, no solo los proyectos seleccionados) — default true, configuraciones guardadas antes de este campo lo asumen así. */
   incluirGeneral: boolean;
+  /** El periodo termina en el momento del envío (hoy parcial) en vez de ayer 23:59 — ver motor-reportes.ts. */
+  incluirHoy: boolean;
   /** Vista guardada de "Mis dashboards" que se incluye en cada envío (null = ninguna, compatibilidad). */
   vistaDashboardId: string | null;
   /** Vistas guardadas de "Mis dashboards" que se incluyen en cada envío — ver vista-dashboard-reporte.ts. */
@@ -482,6 +484,7 @@ export async function guardarProgramacionEstatusFlota(input: {
   ordenSecciones: SeccionReporteId[];
   seccionesOcultas?: SeccionReporteId[];
   incluirGeneral: boolean;
+  incluirHoy?: boolean;
   vistaDashboardId?: string | null;
   vistaDashboardIds?: string[];
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
@@ -547,6 +550,7 @@ export async function guardarProgramacionEstatusFlota(input: {
       ordenSecciones: sanearOrdenSecciones(input.ordenSecciones),
       seccionesOcultas: sanearSeccionesOcultas(input.seccionesOcultas),
       incluirGeneral: input.incluirGeneral,
+      incluirHoy: input.incluirHoy === true,
       vistaDashboardId,
       vistaDashboardIds,
     },

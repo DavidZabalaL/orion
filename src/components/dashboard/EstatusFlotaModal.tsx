@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { X, FileDown, Mail, Loader2, CheckCircle2, Plus, ChevronUp, ChevronDown } from "lucide-react";
+import { X, FileDown, Mail, Loader2, CheckCircle2, Plus, ChevronUp, ChevronDown, AlertTriangle } from "lucide-react";
 import {
   obtenerDatosEstatusFlota,
   enviarEstatusFlotaAhora,
@@ -157,6 +157,7 @@ export function EstatusFlotaModal({
     hora: editando?.hora ?? "08",
     periodoDias: editando?.periodoDias ?? 7,
     activo: editando?.activo ?? true,
+    incluirHoy: editando?.incluirHoy ?? false,
   });
   const [guardando, setGuardando] = useState(false);
 
@@ -783,11 +784,30 @@ export function EstatusFlotaModal({
                   <label style={labelStyle}>Periodo de datos</label>
                   <select value={programacion.periodoDias} onChange={(e) => setProgramacion((p) => ({ ...p, periodoDias: Number(e.target.value) }))} style={fieldStyle}>
                     {PERIODOS_DIAS.map((p) => (
-                      <option key={p.value} value={p.value}>{p.label}</option>
+                      <option key={p.value} value={p.value}>{p.value === 1 && programacion.incluirHoy ? "Solo hoy" : p.label}</option>
                     ))}
                   </select>
                 </div>
               </div>
+              <label className="flex items-center gap-2" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text-active)" }}>
+                <input type="checkbox" checked={programacion.incluirHoy} onChange={(e) => setProgramacion((p) => ({ ...p, incluirHoy: e.target.checked }))} />
+                Incluir el día del envío (hasta la hora en que sale)
+              </label>
+              {programacion.incluirHoy && (
+                <div
+                  role="note"
+                  className="flex gap-2 rounded-lg p-3"
+                  style={{ background: "var(--status-escena-bg)", border: "1px solid var(--color-status-escena)", fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text-active)" }}
+                >
+                  <AlertTriangle size={16} className="shrink-0" style={{ color: "var(--color-status-escena)" }} />
+                  <div className="flex flex-col gap-1">
+                    <strong>Los datos de hoy van incompletos.</strong>
+                    <span>
+                      Solo entra lo capturado antes de las {programacion.hora.padStart(2, "0")}:00. Por ejemplo, una unidad que se movió hoy y aún no tiene su checklist diario aparecerá como pendiente aunque lo llene más tarde. Conviene programarlo tarde (18:00–19:00). El asunto del correo dirá «corte al día y hora» para que no se confunda con un día cerrado.
+                    </span>
+                  </div>
+                </div>
+              )}
               <label className="flex items-center gap-2" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text-active)" }}>
                 <input type="checkbox" checked={programacion.activo} onChange={(e) => setProgramacion((p) => ({ ...p, activo: e.target.checked }))} />
                 Activo

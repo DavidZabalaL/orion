@@ -59,14 +59,19 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
         ordenSecciones?: unknown;
         seccionesOcultas?: unknown;
         incluirGeneral?: boolean;
+        incluirHoy?: boolean;
         vistaDashboardId?: string | null;
         vistaDashboardIds?: string[] | null;
       } | null;
       const permitidosCreador = await proyectosPermitidosParaModuloDeUsuario(reporte.creadoPorId, "M");
       const elegidos = filtros?.proyectoIds ?? [];
       proyectoIds = permitidosCreador === null ? elegidos : elegidos.filter((id) => permitidosCreador.includes(id));
-      const hasta = new Date(inicioDeHoyMx().getTime() - 1); // 23:59:59.999 MX de ayer — excluye lo capturado hoy
-      const desde = new Date(hasta.getTime() - reporte.periodoDias * DIA_MS + 1);
+      // incluirHoy: los mismos N días, pero el último es hoy hasta el momento del envío (datos de hoy parciales).
+      const incluirHoy = filtros?.incluirHoy === true;
+      const hasta = incluirHoy ? new Date() : new Date(inicioDeHoyMx().getTime() - 1); // sin incluirHoy: 23:59:59.999 MX de ayer
+      const desde = incluirHoy
+        ? new Date(inicioDeHoyMx().getTime() - (reporte.periodoDias - 1) * DIA_MS)
+        : new Date(hasta.getTime() - reporte.periodoDias * DIA_MS + 1);
       const datos = await calcularEstatusFlotaReporte({
         proyectoIdsPermitidos: permitidosCreador,
         proyectoIdsSeleccionados: proyectoIds,
@@ -87,7 +92,13 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
         : [];
       const html = generarEstatusFlotaHtml(datos, undefined, seccionesVisibles(filtros?.ordenSecciones, filtros?.seccionesOcultas), filtros?.incluirGeneral ?? true, vistasDashboard);
       totalRegistros = datos.general.totalUnidades;
-      envio = await enviarReporteEstatusFlotaHtml({ destinatarios, html, imagenesInline: adjuntosGraficas(vistasDashboard) });
+      const corte = hasta.toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+      envio = await enviarReporteEstatusFlotaHtml({
+        destinatarios,
+        html,
+        imagenesInline: adjuntosGraficas(vistasDashboard),
+        asunto: incluirHoy ? `Reporte programado — Estatus de flota (corte al ${corte}, día en curso)` : undefined,
+      });
     } else if (reporte.tipo === TIPO_BI_TABLA) {
       // Reporte genérico "selector libre de BI" (Panel de Reportes): el
       // alcance de proyecto es el del DUEÑO del reporte (no hay sesión en el
