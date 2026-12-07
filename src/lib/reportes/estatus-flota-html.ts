@@ -488,7 +488,7 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
     apoyosComprasFinanzas: () => tablaApoyosComprasFinanzas(datos),
 
     checklistsPendientes: () =>
-      tablaUnidades("CHECKLISTS DIARIOS PENDIENTES — SIN DIARIO EN EL PERIODO", datos.checklistsPendientes.diarios, "DISPONIBILIDAD AL CORTE", "Todas las unidades tienen al menos un checklist diario en el periodo.") +
+      tablaUnidades("CHECKLISTS DIARIOS PENDIENTES — DÍAS CON MOVIMIENTO GPS SIN DIARIO", datos.checklistsPendientes.diarios, "DIARIOS PENDIENTES (FECHAS)", "Ninguna unidad se movió sin checklist diario en el periodo.") +
       tablaUnidades("CHECKLISTS SEMANALES PENDIENTES — SIN SEMANAL EN EL PERIODO", datos.checklistsPendientes.semanales, "DISPONIBILIDAD AL CORTE", "Todas las unidades tienen al menos un checklist semanal en el periodo."),
 
     checklistsRealizados: () =>

@@ -709,7 +709,7 @@ function PaginaEstatus({
 
     checklistsPendientes: () => (
       <>
-        <TablaUnidades titulo="CHECKLISTS DIARIOS PENDIENTES — SIN DIARIO EN EL PERIODO" filas={datos.checklistsPendientes.diarios} columnaDetalle="DISPONIBILIDAD AL CORTE" vacio="Todas las unidades tienen al menos un checklist diario en el periodo." />
+        <TablaUnidades titulo="CHECKLISTS DIARIOS PENDIENTES — DÍAS CON MOVIMIENTO GPS SIN DIARIO" filas={datos.checklistsPendientes.diarios} columnaDetalle="DIARIOS PENDIENTES (FECHAS)" vacio="Ninguna unidad se movió sin checklist diario en el periodo." />
         <TablaUnidades titulo="CHECKLISTS SEMANALES PENDIENTES — SIN SEMANAL EN EL PERIODO" filas={datos.checklistsPendientes.semanales} columnaDetalle="DISPONIBILIDAD AL CORTE" vacio="Todas las unidades tienen al menos un checklist semanal en el periodo." />
       </>
     ),

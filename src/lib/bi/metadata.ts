@@ -28,6 +28,22 @@ function opcionesDe(label: Record<string, string>): { valor: string; label: stri
 export const SENTINEL_MES_ACTUAL = "__MES_ACTUAL__";
 export const SENTINEL_MES_ANTERIOR = "__MES_ANTERIOR__";
 
+// Días de la semana en curso (lunes a hoy, hora de México) en que la unidad `u`
+// se movió >= 1 km según GPS sin checklist diario de ese día. Columna: dia (date).
+const DIAS_SIN_DIARIO_SEMANA = `SELECT d.dia FROM (
+    SELECT ((g."timestamp" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date AS dia
+    FROM "PosicionGPS" g
+    WHERE g."numeroEconomico" = u."numeroEconomico" AND g."kmValidado" IS NOT NULL AND g."esAnomalo" = false
+      AND g."timestamp" >= (date_trunc('week', NOW() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'UTC'
+    GROUP BY 1
+    HAVING MAX(g."kmValidado") - MIN(g."kmValidado") >= 1
+  ) d
+  WHERE NOT EXISTS (
+    SELECT 1 FROM "Checklist" ck
+    WHERE ck."numeroEconomico" = u."numeroEconomico" AND ck."tipo" = 'DIARIO'
+      AND ((ck."fecha" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date = d.dia
+  )`;
+
 export type TipoCampo = "texto" | "fecha_mes" | "fecha_dia" | "numero" | "geografico";
 export type TipoAgregacion = "conteo" | "suma" | "promedio";
 export type TipoGrafica =
@@ -210,6 +226,26 @@ export const BI_DATASETS: DatasetMeta[] = [
             AND ck."fecha" >= (date_trunc('week', NOW() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'UTC')
           THEN 'Con checklist semanal' ELSE 'Sin checklist semanal' END`,
         opciones: [{ valor: "Con checklist semanal", label: "Con checklist semanal" }, { valor: "Sin checklist semanal", label: "Sin checklist semanal" }],
+      },
+      {
+        id: "diarioPendienteSemana",
+        label: "Diarios pendientes esta semana (se movió sin diario)",
+        tipo: "texto",
+        expr: `CASE WHEN u."estatus" = 'BAJA' THEN NULL
+          WHEN EXISTS (${DIAS_SIN_DIARIO_SEMANA}) THEN 'Con diarios pendientes' ELSE 'Al corriente' END`,
+        opciones: [{ valor: "Con diarios pendientes", label: "Con diarios pendientes" }, { valor: "Al corriente", label: "Al corriente" }],
+      },
+      {
+        id: "diariosPendientesSemana",
+        label: "N° de diarios pendientes esta semana",
+        tipo: "numero",
+        expr: `CASE WHEN u."estatus" = 'BAJA' THEN NULL ELSE (SELECT COUNT(*) FROM (${DIAS_SIN_DIARIO_SEMANA}) x)::int END`,
+      },
+      {
+        id: "fechasDiariosPendientesSemana",
+        label: "Fechas de diarios pendientes esta semana",
+        tipo: "texto",
+        expr: `(SELECT string_agg(to_char(x.dia, 'DD/MM'), ', ' ORDER BY x.dia) FROM (${DIAS_SIN_DIARIO_SEMANA}) x)`,
       },
       {
         id: "motivoIndisponibilidad",
@@ -1180,6 +1216,7 @@ export const WIDGETS_BI_DEFAULT: WidgetDashboardBI[] = BI_COMBINACIONES_SUGERIDA
     orientacion: c.orientacion,
     colorimetria: c.colorimetria,
     vistaPreferida: c.vistaPreferida,
+    filtros: c.filtros,
     agregacion: c.agregacion,
     tipoGrafica: c.tipoGrafica,
     layout: { x: col, y: fila * ALTO_DEFAULT, w, h: ALTO_DEFAULT },

@@ -164,7 +164,7 @@ export type EstatusFlota = {
   totalApoyosFinanzas: number;
   /** Datos adicionales elegidos libremente por quien configuró el reporte — ver src/lib/reportes/campos-extra.ts. */
   camposExtra: CampoExtraResultado[];
-  /** Unidades (no BAJA) sin checklist de ese tipo en el periodo. */
+  /** Unidades (no BAJA) sin checklist de ese tipo en el periodo; en diarios, las que se movieron (GPS) algún día sin diario, con esas fechas. */
   checklistsPendientes: ChecklistsPorTipo;
   /** Unidades (no BAJA) con al menos un checklist de ese tipo en el periodo. */
   checklistsRealizados: ChecklistsPorTipo;
@@ -356,7 +356,7 @@ export async function calcularEstatusFlota({
     presupuestoMes, totalChecklists, camposExtra, presupuestoPartidaAgg,
     siniestrosPeriodoRaw, siniestrosAnioCount, apoyosRaw,
     posicionesGpsPeriodo,
-    checklistsPorUnidadRaw, ultimoGpsRaw,
+    checklistsPorUnidadRaw, ultimoGpsRaw, diasSinDiarioRaw,
   ] = await Promise.all([
     prisma.gastoVehicular.groupBy({
       by: ["categoria"],
@@ -494,6 +494,26 @@ export async function calcularEstatusFlota({
             ORDER BY g."timestamp" DESC LIMIT 1
           ) p ON true`
       : Promise.resolve([]),
+    // Días (hora de México) en que la unidad se movió >= 1 km según GPS y no tiene checklist diario de ese día.
+    economicosNoBaja.length > 0
+      ? prisma.$queryRaw<{ numeroEconomico: string; dias: string[] }[]>`
+          SELECT d.ne AS "numeroEconomico", array_agg(to_char(d.dia, 'DD/MM') ORDER BY d.dia) AS dias
+          FROM (
+            SELECT g."numeroEconomico" AS ne, ((g."timestamp" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date AS dia
+            FROM "PosicionGPS" g
+            WHERE g."numeroEconomico" = ANY(${economicosNoBaja}::text[])
+              AND g."timestamp" >= ${desde.toISOString()}::timestamp AND g."timestamp" <= ${hasta.toISOString()}::timestamp
+              AND g."kmValidado" IS NOT NULL AND g."esAnomalo" = false
+            GROUP BY 1, 2
+            HAVING MAX(g."kmValidado") - MIN(g."kmValidado") >= 1
+          ) d
+          WHERE NOT EXISTS (
+            SELECT 1 FROM "Checklist" ck
+            WHERE ck."numeroEconomico" = d.ne AND ck."tipo" = 'DIARIO'
+              AND ((ck."fecha" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date = d.dia
+          )
+          GROUP BY d.ne`
+      : Promise.resolve([]),
   ]);
   const presupuestoAnual = Number(presupuestoPartidaAgg._sum.montoPresupuestado ?? 0);
   const checklistsPromedioDiario = Math.round((totalChecklists / diasPeriodo) * 10) / 10;
@@ -531,6 +551,7 @@ export async function calcularEstatusFlota({
     else conteo.semanales += c._count._all;
     conteoChecklists.set(c.numeroEconomico, conteo);
   }
+  const diasSinDiario = new Map(diasSinDiarioRaw.map((r) => [r.numeroEconomico, r.dias]));
   const ultimoGps = new Map(ultimoGpsRaw.map((r) => [r.numeroEconomico, r.ultimo ? new Date(r.ultimo) : null]));
   const kmPeriodo = new Map(posicionesGpsPeriodo.map((p) => [p.numeroEconomico, p._min.kmValidado !== null && p._max.kmValidado !== null ? p._max.kmValidado - p._min.kmValidado : null]));
   const checklistsPendientes: ChecklistsPorTipo = { diarios: [], semanales: [] };
@@ -543,7 +564,8 @@ export async function calcularEstatusFlota({
     const periodo = periodoPorEconomico.get(e);
     const disponibilidad = (periodo?.disponible ?? true) ? "Disponible" : `No disponible · ${periodo?.motivo ? LABEL_MOTIVO[periodo.motivo] : "Sin motivo"}`;
     if (conteo.diarios > 0) checklistsRealizados.diarios.push(itemUnidad(e, `${conteo.diarios} diario(s)`));
-    else checklistsPendientes.diarios.push(itemUnidad(e, disponibilidad));
+    const dias = diasSinDiario.get(e);
+    if (dias) checklistsPendientes.diarios.push(itemUnidad(e, `${dias.length} día(s): ${dias.join(", ")}`));
     if (conteo.semanales > 0) checklistsRealizados.semanales.push(itemUnidad(e, `${conteo.semanales} semanal(es)`));
     else checklistsPendientes.semanales.push(itemUnidad(e, disponibilidad));
 
