@@ -41,7 +41,7 @@ import { blobProxy } from "@/lib/blob";
 import { Modal } from "@/components/ui/modal";
 import { BadgeMotivo } from "@/components/ui/badge-motivo";
 import { GastoUnidadCampo } from "@/components/unidades/gasto-unidad-card";
-import type { GastoUnidad } from "@/lib/gasto-unidad";
+import type { GastoUnidad, GastoPorProyecto } from "@/lib/gasto-unidad";
 import { FUENTE_KM_LABEL, type FuenteKm } from "@/lib/km-oficial";
 import { NuevaOrdenForm } from "@/components/mantenimiento/nueva-orden-form";
 import { CombustibleForm } from "@/components/combustible/combustible-form";
@@ -364,7 +364,7 @@ export function FichaUnidad({
   /** Razón breve de cada alerta de combustible, por id de carga — para el hover de la pestaña Combustible. */
   motivosCombustible?: Record<string, { motivoSobrellenado: string | null; discrepanciaGps: string | null; gpsAplica: boolean }>;
   /** Gasto total de la unidad (año en curso e histórico) — ver src/lib/gasto-unidad.ts. */
-  gastoUnidad?: { anio: GastoUnidad; historico: GastoUnidad };
+  gastoUnidad?: { anio: GastoUnidad; historico: GastoUnidad; porProyecto?: GastoPorProyecto };
   /** Km oficial triangulado (src/lib/km-oficial.ts) y lo que dice cada fuente. */
   kmOficial?: KmOficialFicha;
   /** Km al inicio del año en curso (KmBaseAnual), base de "km recorridos en el año". */
@@ -680,7 +680,7 @@ function TabGeneral({
   puedeEditarCapacidad: boolean;
   disponible: boolean;
   rendimientoPlataforma: { kmL: number; cargas: number } | null;
-  gastoUnidad?: { anio: GastoUnidad; historico: GastoUnidad };
+  gastoUnidad?: { anio: GastoUnidad; historico: GastoUnidad; porProyecto?: GastoPorProyecto };
   kmOficial?: KmOficialFicha;
   kmBase?: KmBaseFicha | null;
 }) {
@@ -729,7 +729,19 @@ function TabGeneral({
             }
           />
           {gastoUnidad && (
-            <Field label="Gasto total" value={<GastoUnidadCampo numeroEconomico={unidad.numeroEconomico} anio={gastoUnidad.anio} historico={gastoUnidad.historico} />} />
+            <Field
+              label="Gasto total"
+              value={
+                <GastoUnidadCampo
+                  numeroEconomico={unidad.numeroEconomico}
+                  anio={gastoUnidad.anio}
+                  historico={gastoUnidad.historico}
+                  porProyecto={gastoUnidad.porProyecto}
+                  historicosProyecto={unidad.historicosProyecto ?? []}
+                  proyectoActualId={unidad.proyectoId ?? null}
+                />
+              }
+            />
           )}
           <Field
             label="Capacidad máxima de tanque"

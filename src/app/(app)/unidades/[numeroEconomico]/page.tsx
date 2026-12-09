@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { explicarCargasConGps, INICIO_KM_GPS } from "@/lib/combustible-estimado";
-import { gastoPorUnidad } from "@/lib/gasto-unidad";
+import { gastoPorUnidad, gastoPorProyectoDeUnidad, type PeriodoProyecto } from "@/lib/gasto-unidad";
 import { inicioDeAnioMx } from "@/lib/timezone";
 import { prisma } from "@/lib/prisma";
 import { puedeEditarCapacidadTanque, requerirPermisoModulo, puedeVerSlaDisponibilidad, puedeVerPolizaSeguro, tienePermisoModulo } from "@/lib/permisos";
@@ -157,10 +157,13 @@ export default async function FichaUnidadPage({
     ])
   );
 
-  // Gasto total de la unidad (año en curso e histórico) con desglose por partida.
-  const [gastoAnio, gastoHistorico, lecturasKm, kmBase] = await Promise.all([
+  // Gasto total de la unidad (año en curso e histórico) con desglose por partida, y por
+  // proyecto solo si la unidad ha pasado por más de un proyecto.
+  const periodosProyecto = (unidad as unknown as { historicosProyecto: PeriodoProyecto[] }).historicosProyecto;
+  const [gastoAnio, gastoHistorico, gastoPorProyecto, lecturasKm, kmBase] = await Promise.all([
     gastoPorUnidad([numeroEconomico], inicioDeAnioMx()),
     gastoPorUnidad([numeroEconomico], null),
+    new Set(periodosProyecto.map((h) => h.proyectoId)).size > 1 ? gastoPorProyectoDeUnidad(numeroEconomico, periodosProyecto) : undefined,
     cargarLecturasKm([numeroEconomico]).then((m) => m.get(numeroEconomico)!),
     prisma.kmBaseAnual.findUnique({
       where: { numeroEconomico_anio: { numeroEconomico, anio: inicioDeAnioMx().getUTCFullYear() } },
@@ -191,7 +194,7 @@ export default async function FichaUnidadPage({
       comparativoCombustible={comparativoCombustibleSerializado}
       rendimientoPlataforma={rendimientoPlataforma}
       motivosCombustible={motivosCombustible}
-      gastoUnidad={{ anio: gastoAnio.get(numeroEconomico)!, historico: gastoHistorico.get(numeroEconomico)! }}
+      gastoUnidad={{ anio: gastoAnio.get(numeroEconomico)!, historico: gastoHistorico.get(numeroEconomico)!, porProyecto: gastoPorProyecto }}
       kmOficial={kmOficial}
       kmBase={JSON.parse(JSON.stringify(kmBase))}
     />

@@ -10,6 +10,7 @@
 import { prisma } from "@/lib/prisma";
 import { CATEGORIA_GASTO_LABEL } from "@/lib/categorias-gasto";
 import type { CategoriaGasto } from "@/generated/prisma/enums";
+import { inicioDeAnioMx } from "@/lib/timezone";
 
 export type GrupoPartida = "combustible" | "casetas" | "mantenimiento" | "tramites" | "siniestros" | "seguros" | "otros";
 
@@ -123,4 +124,87 @@ export async function gastoPorUnidad(numeros: string[], desde: Date | null): Pro
 /** Rendimiento real (km ÷ litros de las cargas válidas), o null sin datos. */
 export function rendimientoReal(g: GastoUnidad): number | null {
   return g.litrosRendimiento > 0 && g.kmRendimiento > 0 ? Math.round((g.kmRendimiento / g.litrosRendimiento) * 100) / 100 : null;
+}
+
+export type PeriodoProyecto = { proyectoId: string; fechaInicio: Date; fechaFin: Date | null };
+export type GastoProyecto = { proyectoId: string | null; total: number; partidas: PartidaGasto[] };
+export type GastoPorProyecto = {
+  anio: GastoProyecto[];
+  historico: GastoProyecto[];
+  /** Nombre de los proyectos que aparecen solo como reportante (no están en el historial de la unidad). */
+  nombres: Record<string, string>;
+};
+
+/**
+ * Proyecto al que se atribuye un gasto: el propio del registro (proyecto reportante o, en
+ * GastoVehicular, su histórico) o el periodo del historial que cubre la fecha. Sin ninguno
+ * queda en null ("Sin proyecto asignado"); no se cae al proyecto actual de la unidad.
+ */
+export function proyectoDeRegistro(fecha: Date, propio: string | null | undefined, periodos: PeriodoProyecto[]): string | null {
+  if (propio) return propio;
+  const t = fecha.getTime();
+  return periodos.find((p) => t >= p.fechaInicio.getTime() && (p.fechaFin === null || t < p.fechaFin.getTime()))?.proyectoId ?? null;
+}
+
+/**
+ * Gasto de una unidad repartido por proyecto (año en curso e histórico), con las mismas
+ * fuentes y filtros que gastoPorUnidad para que los totales cuadren. Una consulta por fuente
+ * con todas las filas de la unidad; el reparto y el corte de año se hacen en memoria.
+ */
+export async function gastoPorProyectoDeUnidad(numeroEconomico: string, periodos: PeriodoProyecto[]): Promise<GastoPorProyecto> {
+  const where = { numeroEconomico };
+  const [combustible, casetas, gastos, siniestros, seguros] = await Promise.all([
+    prisma.combustible.findMany({ where, select: { fecha: true, costo: true, proyectoReportanteId: true } }),
+    prisma.tag.findMany({ where, select: { fecha: true, monto: true, proyectoReportanteId: true } }),
+    prisma.gastoVehicular.findMany({
+      where: { ...where, categoria: { notIn: ["GASOLINA", "CASETAS"] }, estatus: { not: "CANCELADO" } },
+      select: { fecha: true, costo: true, categoria: true, proyectoReportanteId: true, historicoProyecto: { select: { proyectoId: true } } },
+    }),
+    prisma.siniestro.findMany({ where, select: { fecha: true, costoArrastre: true, costoReparacion: true } }),
+    prisma.seguro.findMany({ where, select: { fechaInicio: true, costo: true } }),
+  ]);
+
+  const desdeAnio = inicioDeAnioMx().getTime();
+  const acumulado = { anio: new Map<string | null, Map<string, PartidaGasto>>(), historico: new Map<string | null, Map<string, PartidaGasto>>() };
+  const sumar = (fecha: Date, propio: string | null | undefined, partida: PartidaGasto) => {
+    const proyectoId = proyectoDeRegistro(fecha, propio, periodos);
+    for (const periodo of fecha.getTime() >= desdeAnio ? (["anio", "historico"] as const) : (["historico"] as const)) {
+      const porProyecto = acumulado[periodo];
+      const partidas = porProyecto.get(proyectoId) ?? porProyecto.set(proyectoId, new Map()).get(proyectoId)!;
+      const existente = partidas.get(partida.clave);
+      if (existente) existente.monto += partida.monto;
+      else partidas.set(partida.clave, { ...partida });
+    }
+  };
+
+  for (const c of combustible) sumar(c.fecha, c.proyectoReportanteId, { clave: "combustible", label: "Combustible", grupo: "combustible", monto: Number(c.costo) });
+  for (const t of casetas) sumar(t.fecha, t.proyectoReportanteId, { clave: "casetas", label: "Casetas (TAG)", grupo: "casetas", monto: Number(t.monto) });
+  for (const gv of gastos) {
+    sumar(gv.fecha, gv.proyectoReportanteId ?? gv.historicoProyecto?.proyectoId, {
+      clave: gv.categoria,
+      label: CATEGORIA_GASTO_LABEL[gv.categoria] ?? gv.categoria,
+      grupo: GRUPO_POR_CATEGORIA[gv.categoria] ?? "otros",
+      monto: Number(gv.costo),
+    });
+  }
+  for (const s of siniestros) {
+    sumar(s.fecha, null, { clave: "siniestros", label: "Siniestros (arrastre y reparación)", grupo: "siniestros", monto: Number(s.costoArrastre ?? 0) + Number(s.costoReparacion ?? 0) });
+  }
+  for (const s of seguros) sumar(s.fechaInicio, null, { clave: "seguros", label: "Pólizas de seguro", grupo: "seguros", monto: Number(s.costo) });
+
+  // Igual que gastoPorUnidad: solo partidas con monto > 0, de mayor a menor.
+  // shortcut: el filtro > 0 va por proyecto y no por la suma neta de la unidad; con montos negativos (no hay al 2026-12-09) los totales dejarían de cuadrar, filtrar sobre la neta si aparecen.
+  const lista = (m: Map<string | null, Map<string, PartidaGasto>>): GastoProyecto[] =>
+    [...m].map(([proyectoId, partidas]) => {
+      const ps = [...partidas.values()].filter((p) => p.monto > 0).sort((a, b) => b.monto - a.monto);
+      return { proyectoId, total: ps.reduce((s, p) => s + p.monto, 0), partidas: ps };
+    });
+  const anio = lista(acumulado.anio);
+  const historico = lista(acumulado.historico);
+
+  const faltantes = historico.map((g) => g.proyectoId).filter((id): id is string => !!id && !periodos.some((p) => p.proyectoId === id));
+  const nombres = faltantes.length
+    ? Object.fromEntries((await prisma.proyecto.findMany({ where: { id: { in: faltantes } }, select: { id: true, nombre: true } })).map((p) => [p.id, p.nombre]))
+    : {};
+  return { anio, historico, nombres };
 }
