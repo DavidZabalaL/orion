@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
 import { calcularSlaPorUnidadesEnRangos } from "@/lib/sla-disponibilidad";
 import { obtenerPresupuestoDelMes, type ResumenPresupuestoMes } from "@/lib/presupuesto";
+import { proyectoDeRegistro } from "@/lib/gasto-unidad";
 import { calcularCamposExtra } from "@/lib/reportes/campos-extra";
 import { diasConCambioDeOperador, diasConMovimientoSinTurno, type DiaCambioOperador } from "@/lib/checklist-turno";
 import type { CampoExtraSeleccionado, CampoExtraResultado } from "@/lib/reportes/campos-extra-tipos";
@@ -28,6 +29,7 @@ import {
   detalleDias,
   estadoAlCorte,
   fmtDiaHoraMx,
+  mesYAnioDeCorte,
   mesesCompletos,
   notasCuadre,
   porCategoria,
@@ -220,15 +222,15 @@ export type EstatusFlota = {
   proximosServicios: ProximoServicio[];
   /** Flota activa (no BAJA) desglosada por proyecto y tipo de vehículo — igual que "Flota por tipo y zona" del dashboard. Un renglón por proyecto con al menos una unidad en este alcance. */
   flotaPorProyecto: FlotaProyecto[];
-  /** Gasto del periodo: GastoVehicular + Combustible + Tag. En un alcance por proyecto cada gasto cuenta en UN solo proyecto (ver proyectoDelGasto). */
+  /** Gasto del periodo: GastoVehicular (sin CANCELADO ni sus capturas GASOLINA/CASETAS) + Combustible + Tag, como la ficha de unidad y el BI. En un alcance por proyecto cada gasto cuenta en UN solo proyecto (ver proyectoDelGasto). */
   gastoTotal: number;
   gastoPorCategoria: { categoria: CategoriaGasto; monto: number }[];
-  /** Mismo desglose que `gastoPorCategoria`, pero acotado al mes en curso (del 1° del mes de `hasta` a `hasta`) en vez del periodo completo del reporte — se muestra siempre junto al del periodo, para no confundir un periodo corto (ej. 7 días) con el gasto del mes. */
+  /** Mismo desglose que `gastoPorCategoria`, pero acotado al mes en curso (del 1° del mes de la fecha de México de `hasta` a `hasta`) en vez del periodo completo del reporte — se muestra siempre junto al del periodo, para no confundir un periodo corto (ej. 7 días) con el gasto del mes. */
   gastoTotalMes: number;
   gastoPorCategoriaMes: { categoria: CategoriaGasto; monto: number }[];
-  /** Asignado vs. gastado del mes en curso (a la fecha `hasta`), para este alcance de proyectos. */
+  /** Asignado vs. gastado del mes en curso (a la fecha `hasta`), para este alcance de proyectos; `gastoMes` = `gastoTotalMes`. */
   presupuestoMes: ResumenPresupuestoMes;
-  /** Suma de PresupuestoPartida del año (UTC) de `hasta` para los proyectos de este alcance — independiente del mes en curso (a diferencia de `presupuestoMes`). */
+  /** Suma de PresupuestoPartida del año de la fecha de México de `hasta` para los proyectos de este alcance — independiente del mes en curso (a diferencia de `presupuestoMes`). */
   presupuestoAnual: number;
   /** Gasto acumulado del año de `hasta` (del 1 de enero a `hasta`), mismas 3 fuentes que `gastoTotal` — se muestra junto a `presupuestoAnual` para comparar lo presupuestado contra lo realmente gastado en lo que va del año. */
   gastoAcumuladoAnio: number;
@@ -322,9 +324,9 @@ type FilaGastoSql = { proyectoId: string | null; categoria: CategoriaGasto } & R
 
 /**
  * Gasto por proyecto atribuido y partida, sumado para cada rango con una sola lectura —
- * mismas 3 fuentes reales que siempre usó el reporte: GastoVehicular (todas sus
- * categorías), Combustible.costo como GASOLINA (cargas reales del Módulo D) y Tag.monto
- * como CASETAS (peajes del Módulo E; CASETAS nunca se captura como GastoVehicular).
+ * mismas fuentes que la ficha de unidad (src/lib/gasto-unidad.ts) y el BI: GastoVehicular
+ * sin CANCELADO ni sus capturas GASOLINA/CASETAS, Combustible.costo como GASOLINA (cargas
+ * reales del Módulo D) y Tag.monto como CASETAS (peajes del Módulo E).
  */
 function gastoPorProyectoYPartida(proyectoIds: string[] | null, rangos: RangosGasto) {
   const inicio = new Date(Math.min(...Object.values(rangos).map((r) => r.desde.getTime())));
@@ -337,6 +339,7 @@ function gastoPorProyectoYPartida(proyectoIds: string[] | null, rangos: RangosGa
       SELECT g."categoria"::text AS categoria, g."fecha" AS fecha, g."costo" AS monto, ${proyectoDelGasto("g")} AS "proyectoId"
       FROM "GastoVehicular" g LEFT JOIN "UnidadHistoricoProyecto" hp ON hp."id" = g."historicoProyectoId"
       WHERE g."fecha" >= ${ts(inicio)} AND g."fecha" <= ${ts(fin)}
+        AND g."estatus" <> 'CANCELADO' AND g."categoria" NOT IN ('GASOLINA', 'CASETAS')
       UNION ALL
       SELECT 'GASOLINA', c."fecha", c."costo", ${proyectoDelGasto("c")}
       FROM "Combustible" c WHERE c."fecha" >= ${ts(inicio)} AND c."fecha" <= ${ts(fin)}
@@ -459,24 +462,26 @@ export async function calcularEstatusFlota({
   // disponibilidad no distingue el tipo, solo GastoVehicular lo tiene.
   const economicosEnMantenimiento = noDisponibles.filter((n) => n.motivo === "MANTENIMIENTO").map((n) => n.numeroEconomico);
 
-  // Solo para los apoyos de Compras/Finanzas: mismo patrón OR (unidad.proyectoId /
-  // proyectoReportanteId) que /tag y /combustible. El gasto del reporte atribuye
-  // cada registro a un solo proyecto (ver proyectoDelGasto).
-  const filtroProyectoGasto = proyectoIds !== null
-    ? { OR: [{ unidad: { proyectoId: { in: proyectoIds } } }, { proyectoReportanteId: { in: proyectoIds } }] }
+  // Apoyos de Compras/Finanzas: este filtro solo acota la lectura a los que PUEDEN
+  // atribuirse al alcance; cuál sí, lo decide proyectoDeRegistro abajo (un solo proyecto).
+  const posiblesDelAlcance = proyectoIds !== null
+    ? {
+        OR: [
+          { proyectoReportanteId: { in: proyectoIds } },
+          { historicoProyecto: { proyectoId: { in: proyectoIds } } },
+          { unidad: { historicosProyecto: { some: { proyectoId: { in: proyectoIds } } } } },
+        ],
+      }
     : {};
   // Checklists/día promedio: cuenta simple de registros de las unidades de
   // este alcance dentro del rango, entre el número de días del rango.
   const diasPeriodo = Math.max(1, Math.round((hasta.getTime() - desde.getTime()) / DIA_MS));
-  // Mes en curso "a la fecha `hasta`" — mismo criterio que obtenerPresupuestoDelMes,
-  // para que el gasto por partida del mes y el presupuesto del mes hablen del
-  // mismo rango exacto. Se calcula siempre (no solo cuando el periodo elegido
-  // es "este mes"), para que el reporte nunca confunda el gasto de un periodo
-  // corto (ej. 7 días) con el del mes completo.
-  const inicioMes = new Date(Date.UTC(hasta.getUTCFullYear(), hasta.getUTCMonth(), 1));
-  // Acumulado del año de `hasta` — mismo año (UTC) que el presupuesto anual,
-  // para comparar lo presupuestado contra lo gastado en lo que va de ese año.
-  const inicioAnio = new Date(Date.UTC(hasta.getUTCFullYear(), 0, 1));
+  // Mes en curso "a la fecha `hasta`" y acumulado del año, por la fecha de México
+  // de `hasta` (el corte de fin de mes no salta al mes siguiente); el presupuesto
+  // del mes y el anual usan el mismo mes y año. Se calcula siempre (no solo cuando
+  // el periodo elegido es "este mes"), para que el reporte nunca confunda el gasto
+  // de un periodo corto (ej. 7 días) con el del mes completo.
+  const { anio, mes, inicioMes, inicioAnio } = mesYAnioDeCorte(hasta);
 
   const filtroProyectoSiniestro = proyectoIds !== null ? { unidad: { proyectoId: { in: proyectoIds } } } : {};
   const contarSiniestros = (rango: { desde: Date; hasta: Date }) =>
@@ -521,7 +526,7 @@ export async function calcularEstatusFlota({
       mesActual: meses.actual,
       mesAnterior: meses.anterior,
     }),
-    obtenerPresupuestoDelMes(proyectoIds, hasta),
+    obtenerPresupuestoDelMes(proyectoIds, anio, mes),
     economicos.length > 0
       ? prisma.checklist.count({ where: { numeroEconomico: { in: economicos }, fecha: { gte: desde, lte: hasta } } })
       : Promise.resolve(0),
@@ -532,7 +537,7 @@ export async function calcularEstatusFlota({
     // la práctica (siempre 0), así que no sirve aquí.
     prisma.presupuestoPartida.groupBy({
       by: ["proyectoId", "categoria"],
-      where: { anio: inicioAnio.getUTCFullYear(), ...(proyectoIds !== null ? { proyectoId: { in: proyectoIds } } : {}) },
+      where: { anio, ...(proyectoIds !== null ? { proyectoId: { in: proyectoIds } } : {}) },
       _sum: { montoPresupuestado: true },
     }),
     prisma.siniestro.findMany({
@@ -557,7 +562,7 @@ export async function calcularEstatusFlota({
     contarSiniestros(meses.anterior),
     prisma.gastoVehicular.findMany({
       where: {
-        ...filtroProyectoGasto,
+        ...posiblesDelAlcance,
         AND: [
           { OR: [{ apoyoPago: true }, { departamentoApoyoId: { not: null } }] },
           {
@@ -583,8 +588,10 @@ export async function calcularEstatusFlota({
         odc: true,
         fechaPago: true,
         departamentoApoyo: { select: { nombre: true } },
-        unidad: { select: { marca: true, unidadModelo: true, proyecto: { select: { nombre: true } } } },
-        proyectoReportante: { select: { nombre: true } },
+        proyectoReportanteId: true,
+        historicoProyecto: { select: { proyectoId: true } },
+        // Mismo desempate que proyectoDelGasto si dos periodos se enciman: el que empezó después.
+        unidad: { select: { marca: true, unidadModelo: true, historicosProyecto: { orderBy: { fechaInicio: "desc" }, select: { proyectoId: true, fechaInicio: true, fechaFin: true } } } },
       },
     }),
     economicosNoBaja.length > 0
@@ -633,6 +640,7 @@ export async function calcularEstatusFlota({
     ocSinPagarDelAlcance(proyectoIds, hasta),
     prisma.proyecto.findMany({ where: proyectoIds !== null ? { id: { in: proyectoIds } } : {}, select: { id: true, nombre: true } }),
   ]);
+  const nombreProyecto = new Map(proyectosAlcance.map((p) => [p.id, p.nombre]));
 
   const mantenimientoPorEconomico = new Map<string, { categoria: CategoriaGasto; fechaIngresoTaller: Date | null; fechaEstimadaSalida: Date | null; costo: number }>();
   for (const m of mantenimientosDelPeriodo) {
@@ -760,12 +768,15 @@ export async function calcularEstatusFlota({
   const apoyosOtros: ApoyoReporteItem[] = [];
 
   for (const a of apoyosRaw) {
+    // Un solo proyecto por apoyo, el mismo que su gasto (y que el desglose de la ficha de unidad).
+    const proyectoId = proyectoDeRegistro(a.fecha, a.proyectoReportanteId ?? a.historicoProyecto?.proyectoId, a.unidad?.historicosProyecto ?? []);
+    if (proyectoIds !== null && (proyectoId === null || !proyectoIds.includes(proyectoId))) continue;
     const deptoNombre = a.departamentoApoyo?.nombre;
     const item: ApoyoReporteItem = {
       id: a.id,
       numeroEconomico: a.numeroEconomico,
       vehiculo: a.unidad ? `${a.unidad.marca} ${a.unidad.unidadModelo}` : null,
-      proyecto: a.unidad?.proyecto?.nombre ?? a.proyectoReportante?.nombre ?? null,
+      proyecto: proyectoId ? nombreProyecto.get(proyectoId) ?? null : null,
       departamento: deptoNombre === "Compras" ? "Compras" : deptoNombre === "Finanzas" ? "Finanzas" : "Sin departamento",
       categoria: a.categoria,
       fecha: a.fecha,
@@ -807,7 +818,6 @@ export async function calcularEstatusFlota({
     presupuesto: presupuestoPartidas,
   });
   const presupuestoPorPartida = armarPresupuestoPorPartida(presupuestoPartidas, gastoPorCategoriaAnio);
-  const nombreProyecto = new Map(proyectosAlcance.map((p) => [p.id, p.nombre]));
   const ocSinPagar = armarOcSinPagar(
     ocRaw.map(({ proyectoId, ...o }) => ({
       ...o,
@@ -864,7 +874,7 @@ export async function calcularEstatusFlota({
     gastoPorCategoria,
     gastoTotalMes,
     gastoPorCategoriaMes,
-    presupuestoMes,
+    presupuestoMes: { ...presupuestoMes, gastoMes: gastoTotalMes },
     presupuestoAnual,
     gastoAcumuladoAnio,
     gastoPorCategoriaAnio,
@@ -896,7 +906,7 @@ export async function calcularEstatusFlota({
       hasta,
       gastoTotal,
       gastoPorCategoria,
-      anio: inicioAnio.getUTCFullYear(),
+      anio,
       presupuestoAnual,
       gastoAcumuladoAnio,
       presupuestoPorPartida,
