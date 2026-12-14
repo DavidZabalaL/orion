@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
-import { calcularSlaPorUnidadesEnRango } from "@/lib/sla-disponibilidad";
+import { Prisma } from "@/generated/prisma/client";
+import { calcularSlaPorUnidadesEnRangos } from "@/lib/sla-disponibilidad";
 import { obtenerPresupuestoDelMes, type ResumenPresupuestoMes } from "@/lib/presupuesto";
 import { calcularCamposExtra } from "@/lib/reportes/campos-extra";
+import { diasConCambioDeOperador, diasConMovimientoSinTurno, type DiaCambioOperador } from "@/lib/checklist-turno";
 import type { CampoExtraSeleccionado, CampoExtraResultado } from "@/lib/reportes/campos-extra-tipos";
 import type {
   EstatusUnidad,
@@ -12,9 +14,28 @@ import type {
   EstatusSiniestro,
   EstatusGasto,
 } from "@/generated/prisma/enums";
+import type { SlaUnidad } from "@/lib/sla-disponibilidad-tipos";
 
-import { LABEL_MOTIVO } from "@/lib/reportes/estatus-flota-labels";
-import { fmtFechaHora } from "@/lib/formato";
+import {
+  agruparDias,
+  armarFilasProyecto,
+  armarMesVsMes,
+  armarOcSinPagar,
+  armarPresupuestoPorPartida,
+  armarResumenTexto,
+  cumplimientoDiario,
+  cumplimientoSemanal,
+  detalleDias,
+  estadoAlCorte,
+  fmtDiaHoraMx,
+  mesesCompletos,
+  notasCuadre,
+  porCategoria,
+  promedioSla,
+  sumaMontos,
+  type RangoMes,
+  type ValoresMes,
+} from "@/lib/reportes/estatus-flota-resumen";
 
 export {
   TIPO_SINIESTRO_LABEL,
@@ -189,6 +210,7 @@ export type EstatusFlota = {
   slaPromedio: number | null;
   unidadesDisponibles: number;
   unidadesNoDisponibles: number;
+  /** Unidades activas (no BAJA) = unidadesDisponibles + unidadesNoDisponibles. */
   totalUnidades: number;
   porEstatus: { estatus: EstatusUnidad; cantidad: number }[];
   porMotivo: { motivo: MotivoIndisponibilidad | "SIN_MOTIVO"; cantidad: number }[];
@@ -198,6 +220,7 @@ export type EstatusFlota = {
   proximosServicios: ProximoServicio[];
   /** Flota activa (no BAJA) desglosada por proyecto y tipo de vehículo — igual que "Flota por tipo y zona" del dashboard. Un renglón por proyecto con al menos una unidad en este alcance. */
   flotaPorProyecto: FlotaProyecto[];
+  /** Gasto del periodo: GastoVehicular + Combustible + Tag. En un alcance por proyecto cada gasto cuenta en UN solo proyecto (ver proyectoDelGasto). */
   gastoTotal: number;
   gastoPorCategoria: { categoria: CategoriaGasto; monto: number }[];
   /** Mismo desglose que `gastoPorCategoria`, pero acotado al mes en curso (del 1° del mes de `hasta` a `hasta`) en vez del periodo completo del reporte — se muestra siempre junto al del periodo, para no confundir un periodo corto (ej. 7 días) con el gasto del mes. */
@@ -205,7 +228,7 @@ export type EstatusFlota = {
   gastoPorCategoriaMes: { categoria: CategoriaGasto; monto: number }[];
   /** Asignado vs. gastado del mes en curso (a la fecha `hasta`), para este alcance de proyectos. */
   presupuestoMes: ResumenPresupuestoMes;
-  /** Suma de Proyecto.presupuestoAprobadoAnual de los proyectos en este alcance — independiente del mes en curso (a diferencia de `presupuestoMes`). */
+  /** Suma de PresupuestoPartida del año (UTC) de `hasta` para los proyectos de este alcance — independiente del mes en curso (a diferencia de `presupuestoMes`). */
   presupuestoAnual: number;
   /** Gasto acumulado del año de `hasta` (del 1 de enero a `hasta`), mismas 3 fuentes que `gastoTotal` — se muestra junto a `presupuestoAnual` para comparar lo presupuestado contra lo realmente gastado en lo que va del año. */
   gastoAcumuladoAnio: number;
@@ -245,13 +268,13 @@ export type EstatusFlota = {
   totalApoyosFinanzas: number;
   /** Datos adicionales elegidos libremente por quien configuró el reporte — ver src/lib/reportes/campos-extra.ts. */
   camposExtra: CampoExtraResultado[];
-  /** Unidades (no BAJA) sin checklist de ese tipo en el periodo; en diarios, las que se movieron (GPS) algún día sin diario, con esas fechas. */
+  /** Diarios: unidades (no BAJA) con días de cambio de operador en Mi Turno sin diario, con esas fechas. Semanales: disponibles al corte sin semanal en el periodo. */
   checklistsPendientes: ChecklistsPorTipo;
   /** Unidades (no BAJA) con al menos un checklist de ese tipo en el periodo. */
   checklistsRealizados: ChecklistsPorTipo;
-  /** Unidades (no BAJA) sin ninguna posición GPS en el periodo. */
+  /** @deprecated Siempre vacío: las sin reporte van en `gpsSinMovimiento` (su conteo, en `cuadre.gpsSinReporte`). Se borra al integrar. */
   gpsSinReporte: UnidadReporteItem[];
-  /** Unidades (no BAJA) que sí reportaron GPS en el periodo pero recorrieron menos de 1 km. */
+  /** Unidades (no BAJA) sin movimiento GPS (< 1 km) en el periodo, incluidas las que no reportaron; el detalle dice cuál es el caso. */
   gpsSinMovimiento: UnidadReporteItem[];
 
   // ── Contrato dic-2026 (rama feat/reporte-en-linea) ─────────────────────────
@@ -271,6 +294,76 @@ export type EstatusFlota = {
   /** null cuando no se calcula (ej. sin un mes completo anterior con datos). */
   mesVsMes: MesVsMesReporte | null;
 };
+
+const ts = (fecha: Date) => Prisma.sql`${fecha.toISOString()}::timestamp`;
+
+/**
+ * Proyecto al que se atribuye un gasto (alias g = GastoVehicular, c = Combustible,
+ * t = Tag), mismo criterio que proyectoDeRegistro (src/lib/gasto-unidad.ts, desglose
+ * «Por proyecto» de la ficha de unidad): el proyecto grabado en el registro
+ * (proyectoReportanteId, que se rellenó en oct-2026 con el proyecto del momento, o el
+ * historicoProyecto del GastoVehicular) o, si no tiene, el periodo del historial de la
+ * unidad que cubre la fecha. Sin ninguno queda NULL («Sin proyecto»), nunca el proyecto
+ * actual de la unidad. Así cada gasto cuenta en UN solo proyecto.
+ */
+function proyectoDelGasto(alias: "g" | "c" | "t") {
+  return Prisma.raw(`COALESCE(${alias}."proyectoReportanteId", ${alias === "g" ? `hp."proyectoId", ` : ""}(
+    SELECT h."proyectoId" FROM "UnidadHistoricoProyecto" h
+    WHERE h."numeroEconomico" = ${alias}."numeroEconomico" AND h."fechaInicio" <= ${alias}."fecha"
+      AND (h."fechaFin" IS NULL OR h."fechaFin" > ${alias}."fecha")
+    ORDER BY h."fechaInicio" DESC LIMIT 1))`);
+}
+
+const alcanceAtribuido = (proyectoIds: string[] | null) =>
+  proyectoIds !== null ? Prisma.sql`WHERE x."proyectoId" = ANY(${proyectoIds}::text[])` : Prisma.empty;
+
+type RangosGasto = Record<"periodo" | "mes" | "anio" | "mesActual" | "mesAnterior", { desde: Date; hasta: Date }>;
+type FilaGastoSql = { proyectoId: string | null; categoria: CategoriaGasto } & Record<keyof RangosGasto, number>;
+
+/**
+ * Gasto por proyecto atribuido y partida, sumado para cada rango con una sola lectura —
+ * mismas 3 fuentes reales que siempre usó el reporte: GastoVehicular (todas sus
+ * categorías), Combustible.costo como GASOLINA (cargas reales del Módulo D) y Tag.monto
+ * como CASETAS (peajes del Módulo E; CASETAS nunca se captura como GastoVehicular).
+ */
+function gastoPorProyectoYPartida(proyectoIds: string[] | null, rangos: RangosGasto) {
+  const inicio = new Date(Math.min(...Object.values(rangos).map((r) => r.desde.getTime())));
+  const fin = new Date(Math.max(...Object.values(rangos).map((r) => r.hasta.getTime())));
+  const suma = (r: { desde: Date; hasta: Date }) => Prisma.sql`COALESCE(SUM(x.monto) FILTER (WHERE x.fecha >= ${ts(r.desde)} AND x.fecha <= ${ts(r.hasta)}), 0)::float8`;
+  return prisma.$queryRaw<FilaGastoSql[]>`
+    SELECT x."proyectoId", x.categoria, ${suma(rangos.periodo)} AS periodo, ${suma(rangos.mes)} AS mes, ${suma(rangos.anio)} AS anio,
+           ${suma(rangos.mesActual)} AS "mesActual", ${suma(rangos.mesAnterior)} AS "mesAnterior"
+    FROM (
+      SELECT g."categoria"::text AS categoria, g."fecha" AS fecha, g."costo" AS monto, ${proyectoDelGasto("g")} AS "proyectoId"
+      FROM "GastoVehicular" g LEFT JOIN "UnidadHistoricoProyecto" hp ON hp."id" = g."historicoProyectoId"
+      WHERE g."fecha" >= ${ts(inicio)} AND g."fecha" <= ${ts(fin)}
+      UNION ALL
+      SELECT 'GASOLINA', c."fecha", c."costo", ${proyectoDelGasto("c")}
+      FROM "Combustible" c WHERE c."fecha" >= ${ts(inicio)} AND c."fecha" <= ${ts(fin)}
+      UNION ALL
+      SELECT 'CASETAS', t."fecha", t."monto", ${proyectoDelGasto("t")}
+      FROM "Tag" t WHERE t."fecha" >= ${ts(inicio)} AND t."fecha" <= ${ts(fin)}
+    ) x
+    ${alcanceAtribuido(proyectoIds)}
+    GROUP BY 1, 2`;
+}
+
+type FilaOcSql = Omit<OcSinPagarItem, "proyecto" | "proveedor"> & { proyectoId: string | null };
+
+/** OC sin pagar: gastos con SC u ODC que no están PAGADO ni CANCELADO (incluye REALIZADO), de cualquier fecha hasta el corte. */
+function ocSinPagarDelAlcance(proyectoIds: string[] | null, hasta: Date) {
+  return prisma.$queryRaw<FilaOcSql[]>`
+    SELECT x.* FROM (
+      SELECT g."id", g."numeroEconomico", g."categoria"::text AS categoria, g."estatus"::text AS estatus,
+             NULLIF(btrim(g."sc"), '') AS sc, NULLIF(btrim(g."odc"), '') AS odc, g."fecha", g."costo"::float8 AS costo,
+             ${proyectoDelGasto("g")} AS "proyectoId"
+      FROM "GastoVehicular" g LEFT JOIN "UnidadHistoricoProyecto" hp ON hp."id" = g."historicoProyectoId"
+      WHERE g."estatus" NOT IN ('PAGADO', 'CANCELADO') AND g."fecha" <= ${ts(hasta)}
+        AND (NULLIF(btrim(g."sc"), '') IS NOT NULL OR NULLIF(btrim(g."odc"), '') IS NOT NULL)
+    ) x
+    ${alcanceAtribuido(proyectoIds)}
+    ORDER BY x."fecha" DESC`;
+}
 
 /**
  * Calcula los 5 bloques del reporte de "Estatus semanal de flota" (SLA,
@@ -329,21 +422,21 @@ export async function calcularEstatusFlota({
   // periodo abierto en ese momento), no del estado actual de Unidad — así el
   // reporte de un periodo pasado no queda contaminado por cambios recientes.
   // Sin periodo cubriendo `hasta` = nunca se ha apagado antes de esa fecha =
-  // disponible (el default de Unidad.disponibilidad).
+  // disponible (el default de Unidad.disponibilidad). La misma lectura sirve
+  // para el cierre de los dos meses de «mes contra mes».
+  const meses = mesesCompletos(hasta);
   const economicosNoBaja = unidades.filter((u) => u.estatus !== "BAJA").map((u) => u.numeroEconomico);
   const periodos = economicosNoBaja.length > 0
     ? await prisma.historicoDisponibilidadUnidad.findMany({
-        where: { numeroEconomico: { in: economicosNoBaja }, desde: { lte: hasta }, OR: [{ hasta: null }, { hasta: { gt: hasta } }] },
+        where: { numeroEconomico: { in: economicosNoBaja }, desde: { lte: hasta }, OR: [{ hasta: null }, { hasta: { gt: meses.anterior.hasta } }] },
         orderBy: { desde: "desc" },
-        select: { numeroEconomico: true, disponible: true, motivo: true, motivoDetalle: true },
+        select: { numeroEconomico: true, disponible: true, motivo: true, motivoDetalle: true, desde: true, hasta: true },
       })
     : [];
-  const periodoPorEconomico = new Map<string, { disponible: boolean; motivo: MotivoIndisponibilidad | null; motivoDetalle: string | null }>();
-  for (const p of periodos) {
-    if (!periodoPorEconomico.has(p.numeroEconomico)) periodoPorEconomico.set(p.numeroEconomico, { disponible: p.disponible, motivo: p.motivo, motivoDetalle: p.motivoDetalle });
-  }
+  const periodoPorEconomico = estadoAlCorte(periodos, hasta);
 
   let unidadesDisponibles = 0;
+  const disponiblesAlCorte: string[] = [];
   const porMotivoMapa = new Map<MotivoIndisponibilidad | "SIN_MOTIVO", number>();
   const noDisponibles: { numeroEconomico: string; motivo: MotivoIndisponibilidad | "SIN_MOTIVO"; motivoDetalle: string | null }[] = [];
   for (const numeroEconomico of economicosNoBaja) {
@@ -351,6 +444,7 @@ export async function calcularEstatusFlota({
     const disponible = periodo?.disponible ?? true;
     if (disponible) {
       unidadesDisponibles++;
+      disponiblesAlCorte.push(numeroEconomico);
     } else {
       const motivo = periodo?.motivo ?? "SIN_MOTIVO";
       porMotivoMapa.set(motivo, (porMotivoMapa.get(motivo) ?? 0) + 1);
@@ -364,70 +458,10 @@ export async function calcularEstatusFlota({
   // del periodo para saber si fue preventivo o correctivo — el histórico de
   // disponibilidad no distingue el tipo, solo GastoVehicular lo tiene.
   const economicosEnMantenimiento = noDisponibles.filter((n) => n.motivo === "MANTENIMIENTO").map((n) => n.numeroEconomico);
-  const mantenimientosDelPeriodo = economicosEnMantenimiento.length > 0
-    ? await prisma.gastoVehicular.findMany({
-        where: { numeroEconomico: { in: economicosEnMantenimiento }, categoria: { in: CATEGORIAS_MANTENIMIENTO }, fecha: { gte: desde, lte: hasta } },
-        orderBy: { fecha: "desc" },
-        select: { numeroEconomico: true, categoria: true, fechaIngresoTaller: true, fechaEstimadaSalida: true, costo: true },
-      })
-    : [];
-  const mantenimientoPorEconomico = new Map<string, { categoria: CategoriaGasto; fechaIngresoTaller: Date | null; fechaEstimadaSalida: Date | null; costo: number }>();
-  for (const m of mantenimientosDelPeriodo) {
-    if (m.numeroEconomico && !mantenimientoPorEconomico.has(m.numeroEconomico)) {
-      mantenimientoPorEconomico.set(m.numeroEconomico, { categoria: m.categoria, fechaIngresoTaller: m.fechaIngresoTaller, fechaEstimadaSalida: m.fechaEstimadaSalida, costo: Number(m.costo) });
-    }
-  }
-  const indisponibilidadDetalle: IndisponibilidadUnidad[] = noDisponibles.map((n) => {
-    const mantenimiento = n.motivo === "MANTENIMIENTO" ? mantenimientoPorEconomico.get(n.numeroEconomico) : undefined;
-    return {
-      ...n,
-      vehiculo: (() => {
-        const info = infoPorEconomico.get(n.numeroEconomico);
-        return info ? `${info.marca} ${info.unidadModelo}` : null;
-      })(),
-      tipoVehiculo: infoPorEconomico.get(n.numeroEconomico)?.tipoVehiculo ?? null,
-      proyecto: infoPorEconomico.get(n.numeroEconomico)?.proyecto?.nombre ?? null,
-      tipoMantenimiento: mantenimiento?.categoria ?? null,
-      fechaIngresoTaller: mantenimiento?.fechaIngresoTaller ?? null,
-      fechaEstimadaSalida: mantenimiento?.fechaEstimadaSalida ?? null,
-      costoMantenimiento: mantenimiento?.costo ?? null,
-    };
-  });
 
-  // Mantenimiento programado (aún no realizado) dentro de los próximos 7 días
-  // desde el corte del reporte — para anticipar servicios de la semana siguiente.
-  const proximosServiciosRaw = economicosNoBaja.length > 0
-    ? await prisma.gastoVehicular.findMany({
-        where: {
-          numeroEconomico: { in: economicosNoBaja },
-          categoria: { in: CATEGORIAS_MANTENIMIENTO },
-          estatus: "PROGRAMADO",
-          fecha: { gte: hasta, lte: new Date(hasta.getTime() + HORIZONTE_PROXIMO_SERVICIO_DIAS * DIA_MS) },
-        },
-        orderBy: { fecha: "asc" },
-        select: { numeroEconomico: true, categoria: true, fecha: true },
-      })
-    : [];
-  const proximosServicios: ProximoServicio[] = proximosServiciosRaw
-    .filter((p): p is { numeroEconomico: string; categoria: CategoriaGasto; fecha: Date } => p.numeroEconomico !== null)
-    .map((p) => ({ numeroEconomico: p.numeroEconomico, categoria: p.categoria, fecha: p.fecha, proyecto: infoPorEconomico.get(p.numeroEconomico)?.proyecto?.nombre ?? null }));
-
-  // SLA promedio del periodo — mismo motor que ya usa /unidades, solo que
-  // aquí el rango es el elegido en vez del mes en curso.
-  const slaPorUnidad = await calcularSlaPorUnidadesEnRango(economicosNoBaja, { desde, hasta });
-  const porcentajesConDatos = Array.from(slaPorUnidad.values()).map((s) => s.porcentaje).filter((p): p is number => p !== null);
-  const slaPromedio = porcentajesConDatos.length > 0
-    ? Math.round((porcentajesConDatos.reduce((a, b) => a + b, 0) / porcentajesConDatos.length) * 10) / 10
-    : null;
-
-  // Gastos del periodo — combina las 3 fuentes reales de gasto vehicular:
-  // GastoVehicular (mantenimiento y demás categorías capturables), más
-  // Combustible.costo (cargas reales del Módulo D) y Tag.monto (peajes del
-  // Módulo E), que antes quedaban fuera por completo: CASETAS nunca se
-  // captura como GastoVehicular (su única fuente real es Tag), y GASOLINA ahí
-  // es una captura manual aparte de la carga real registrada en Combustible.
-  // Mismo patrón OR (unidad.proyectoId / proyectoReportanteId) que ya usan
-  // /tag y /combustible para alcance por proyecto en modelos con ambos campos.
+  // Solo para los apoyos de Compras/Finanzas: mismo patrón OR (unidad.proyectoId /
+  // proyectoReportanteId) que /tag y /combustible. El gasto del reporte atribuye
+  // cada registro a un solo proyecto (ver proyectoDelGasto).
   const filtroProyectoGasto = proyectoIds !== null
     ? { OR: [{ unidad: { proyectoId: { in: proyectoIds } } }, { proyectoReportanteId: { in: proyectoIds } }] }
     : {};
@@ -440,60 +474,52 @@ export async function calcularEstatusFlota({
   // es "este mes"), para que el reporte nunca confunda el gasto de un periodo
   // corto (ej. 7 días) con el del mes completo.
   const inicioMes = new Date(Date.UTC(hasta.getUTCFullYear(), hasta.getUTCMonth(), 1));
-  // Acumulado del año de `hasta` — mismo criterio de rango que presupuestoAnual
-  // (año de `hasta`, no el año en curso del servidor), para comparar lo
-  // presupuestado contra lo gastado en lo que va de ese año.
+  // Acumulado del año de `hasta` — mismo año (UTC) que el presupuesto anual,
+  // para comparar lo presupuestado contra lo gastado en lo que va de ese año.
   const inicioAnio = new Date(Date.UTC(hasta.getUTCFullYear(), 0, 1));
 
   const filtroProyectoSiniestro = proyectoIds !== null ? { unidad: { proyectoId: { in: proyectoIds } } } : {};
+  const contarSiniestros = (rango: { desde: Date; hasta: Date }) =>
+    prisma.siniestro.count({ where: { fecha: { gte: rango.desde, lte: rango.hasta }, ...filtroProyectoSiniestro } });
 
   const [
-    gastosPorCategoria, combustibleAgg, tagAgg,
-    gastosPorCategoriaMes, combustibleAggMes, tagAggMes,
-    gastosPorCategoriaAnio, combustibleAnioAgg, tagAnioAgg,
-    presupuestoMes, totalChecklists, camposExtra, presupuestoPartidaAgg,
-    siniestrosPeriodoRaw, siniestrosAnioCount, apoyosRaw,
-    posicionesGpsPeriodo,
-    checklistsPorUnidadRaw, ultimoGpsRaw, diasSinDiarioRaw,
+    mantenimientosDelPeriodo, proximosServiciosRaw, slaRangos,
+    gastoRaw, presupuestoMes, totalChecklists, camposExtra, presupuestoRaw,
+    siniestrosPeriodoRaw, siniestrosAnioCount, siniestrosMesActual, siniestrosMesAnterior, apoyosRaw,
+    posicionesGpsPeriodo, checklistsPorUnidadRaw, ultimoGpsRaw,
+    diasCambio, diasCambioMesActual, diasCambioMesAnterior, diasMovSinTurno, semanalesMeses,
+    ocRaw, proyectosAlcance,
   ] = await Promise.all([
-    prisma.gastoVehicular.groupBy({
-      by: ["categoria"],
-      where: { fecha: { gte: desde, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { costo: true },
-    }),
-    prisma.combustible.aggregate({
-      where: { fecha: { gte: desde, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { costo: true },
-    }),
-    prisma.tag.aggregate({
-      where: { fecha: { gte: desde, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { monto: true },
-    }),
-    prisma.gastoVehicular.groupBy({
-      by: ["categoria"],
-      where: { fecha: { gte: inicioMes, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { costo: true },
-    }),
-    prisma.combustible.aggregate({
-      where: { fecha: { gte: inicioMes, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { costo: true },
-    }),
-    prisma.tag.aggregate({
-      where: { fecha: { gte: inicioMes, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { monto: true },
-    }),
-    prisma.gastoVehicular.groupBy({
-      by: ["categoria"],
-      where: { fecha: { gte: inicioAnio, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { costo: true },
-    }),
-    prisma.combustible.aggregate({
-      where: { fecha: { gte: inicioAnio, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { costo: true },
-    }),
-    prisma.tag.aggregate({
-      where: { fecha: { gte: inicioAnio, lte: hasta }, ...filtroProyectoGasto },
-      _sum: { monto: true },
+    economicosEnMantenimiento.length > 0
+      ? prisma.gastoVehicular.findMany({
+          where: { numeroEconomico: { in: economicosEnMantenimiento }, categoria: { in: CATEGORIAS_MANTENIMIENTO }, fecha: { gte: desde, lte: hasta } },
+          orderBy: { fecha: "desc" },
+          select: { numeroEconomico: true, categoria: true, fechaIngresoTaller: true, fechaEstimadaSalida: true, costo: true },
+        })
+      : Promise.resolve([]),
+    // Mantenimiento programado (aún no realizado) dentro de los próximos 7 días
+    // desde el corte del reporte — para anticipar servicios de la semana siguiente.
+    economicosNoBaja.length > 0
+      ? prisma.gastoVehicular.findMany({
+          where: {
+            numeroEconomico: { in: economicosNoBaja },
+            categoria: { in: CATEGORIAS_MANTENIMIENTO },
+            estatus: "PROGRAMADO",
+            fecha: { gte: hasta, lte: new Date(hasta.getTime() + HORIZONTE_PROXIMO_SERVICIO_DIAS * DIA_MS) },
+          },
+          orderBy: { fecha: "asc" },
+          select: { numeroEconomico: true, categoria: true, fecha: true },
+        })
+      : Promise.resolve([]),
+    // SLA del periodo y de los dos meses completos — mismo motor que /unidades,
+    // una sola lectura del historial.
+    calcularSlaPorUnidadesEnRangos(economicosNoBaja, [{ desde, hasta }, meses.actual, meses.anterior]),
+    gastoPorProyectoYPartida(proyectoIds, {
+      periodo: { desde, hasta },
+      mes: { desde: inicioMes, hasta },
+      anio: { desde: inicioAnio, hasta },
+      mesActual: meses.actual,
+      mesAnterior: meses.anterior,
     }),
     obtenerPresupuestoDelMes(proyectoIds, hasta),
     economicos.length > 0
@@ -501,11 +527,12 @@ export async function calcularEstatusFlota({
       : Promise.resolve(0),
     calcularCamposExtra(camposExtraSeleccionados, proyectoIds, desde, hasta),
     // Mismo dato que el widget "Presupuesto Anual" del dashboard (dataset BI
-    // "presupuesto_partida"): suma de todas las partidas presupuestadas del
-    // año de `hasta` — Proyecto.presupuestoAprobadoAnual existe en el schema
-    // pero no se usa en la práctica (siempre 0), así que no sirve aquí.
-    prisma.presupuestoPartida.aggregate({
-      where: { anio: hasta.getFullYear(), ...(proyectoIds !== null ? { proyectoId: { in: proyectoIds } } : {}) },
+    // "presupuesto_partida"): partidas presupuestadas del año de `hasta` —
+    // Proyecto.presupuestoAprobadoAnual existe en el schema pero no se usa en
+    // la práctica (siempre 0), así que no sirve aquí.
+    prisma.presupuestoPartida.groupBy({
+      by: ["proyectoId", "categoria"],
+      where: { anio: inicioAnio.getUTCFullYear(), ...(proyectoIds !== null ? { proyectoId: { in: proyectoIds } } : {}) },
       _sum: { montoPresupuestado: true },
     }),
     prisma.siniestro.findMany({
@@ -525,9 +552,9 @@ export async function calcularEstatusFlota({
         unidad: { select: { marca: true, unidadModelo: true, proyecto: { select: { nombre: true } } } },
       },
     }),
-    prisma.siniestro.count({
-      where: { fecha: { gte: inicioAnio, lte: hasta }, ...filtroProyectoSiniestro },
-    }),
+    contarSiniestros({ desde: inicioAnio, hasta }),
+    contarSiniestros(meses.actual),
+    contarSiniestros(meses.anterior),
     prisma.gastoVehicular.findMany({
       where: {
         ...filtroProyectoGasto,
@@ -592,28 +619,55 @@ export async function calcularEstatusFlota({
             ORDER BY g."timestamp" DESC LIMIT 1
           ) p ON true`
       : Promise.resolve([]),
-    // Días (hora de México) en que la unidad se movió >= 1 km según GPS y no tiene checklist diario de ese día.
+    // Checklist diario: solo se pide en los días con cambio de operador en Mi Turno.
+    diasConCambioDeOperador(economicosNoBaja, desde, hasta),
+    diasConCambioDeOperador(economicosNoBaja, meses.actual.desde, meses.actual.hasta),
+    diasConCambioDeOperador(economicosNoBaja, meses.anterior.desde, meses.anterior.hasta),
+    diasConMovimientoSinTurno(economicosNoBaja, desde, hasta),
     economicosNoBaja.length > 0
-      ? prisma.$queryRaw<{ numeroEconomico: string; dias: string[] }[]>`
-          SELECT d.ne AS "numeroEconomico", array_agg(to_char(d.dia, 'DD/MM') ORDER BY d.dia) AS dias
-          FROM (
-            SELECT g."numeroEconomico" AS ne, ((g."timestamp" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date AS dia
-            FROM "PosicionGPS" g
-            WHERE g."numeroEconomico" = ANY(${economicosNoBaja}::text[])
-              AND g."timestamp" >= ${desde.toISOString()}::timestamp AND g."timestamp" <= ${hasta.toISOString()}::timestamp
-              AND g."kmValidado" IS NOT NULL AND g."esAnomalo" = false
-            GROUP BY 1, 2
-            HAVING MAX(g."kmValidado") - MIN(g."kmValidado") >= 1
-          ) d
-          WHERE NOT EXISTS (
-            SELECT 1 FROM "Checklist" ck
-            WHERE ck."numeroEconomico" = d.ne AND ck."tipo" = 'DIARIO'
-              AND ((ck."fecha" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date = d.dia
-          )
-          GROUP BY d.ne`
+      ? prisma.checklist.findMany({
+          where: { numeroEconomico: { in: economicosNoBaja }, tipo: "SEMANAL", fecha: { gte: meses.anterior.desde, lte: meses.actual.hasta } },
+          select: { numeroEconomico: true, fecha: true },
+        })
       : Promise.resolve([]),
+    ocSinPagarDelAlcance(proyectoIds, hasta),
+    prisma.proyecto.findMany({ where: proyectoIds !== null ? { id: { in: proyectoIds } } : {}, select: { id: true, nombre: true } }),
   ]);
-  const presupuestoAnual = Number(presupuestoPartidaAgg._sum.montoPresupuestado ?? 0);
+
+  const mantenimientoPorEconomico = new Map<string, { categoria: CategoriaGasto; fechaIngresoTaller: Date | null; fechaEstimadaSalida: Date | null; costo: number }>();
+  for (const m of mantenimientosDelPeriodo) {
+    if (m.numeroEconomico && !mantenimientoPorEconomico.has(m.numeroEconomico)) {
+      mantenimientoPorEconomico.set(m.numeroEconomico, { categoria: m.categoria, fechaIngresoTaller: m.fechaIngresoTaller, fechaEstimadaSalida: m.fechaEstimadaSalida, costo: Number(m.costo) });
+    }
+  }
+  const indisponibilidadDetalle: IndisponibilidadUnidad[] = noDisponibles.map((n) => {
+    const mantenimiento = n.motivo === "MANTENIMIENTO" ? mantenimientoPorEconomico.get(n.numeroEconomico) : undefined;
+    return {
+      ...n,
+      vehiculo: (() => {
+        const info = infoPorEconomico.get(n.numeroEconomico);
+        return info ? `${info.marca} ${info.unidadModelo}` : null;
+      })(),
+      tipoVehiculo: infoPorEconomico.get(n.numeroEconomico)?.tipoVehiculo ?? null,
+      proyecto: infoPorEconomico.get(n.numeroEconomico)?.proyecto?.nombre ?? null,
+      tipoMantenimiento: mantenimiento?.categoria ?? null,
+      fechaIngresoTaller: mantenimiento?.fechaIngresoTaller ?? null,
+      fechaEstimadaSalida: mantenimiento?.fechaEstimadaSalida ?? null,
+      costoMantenimiento: mantenimiento?.costo ?? null,
+    };
+  });
+
+  const proximosServicios: ProximoServicio[] = proximosServiciosRaw.flatMap((p) =>
+    p.numeroEconomico !== null
+      ? [{ numeroEconomico: p.numeroEconomico, categoria: p.categoria, fecha: p.fecha, proyecto: infoPorEconomico.get(p.numeroEconomico)?.proyecto?.nombre ?? null }]
+      : []
+  );
+
+  const [slaPorUnidad, slaMesActual, slaMesAnterior] = slaRangos;
+  const slaPromedio = promedioSla(Array.from(slaPorUnidad.values(), (s) => s.porcentaje));
+
+  const presupuestoPartidas = presupuestoRaw.map((p) => ({ proyectoId: p.proyectoId, categoria: p.categoria, monto: Number(p._sum.montoPresupuestado ?? 0) }));
+  const presupuestoAnual = sumaMontos(presupuestoPartidas);
   const checklistsPromedioDiario = Math.round((totalChecklists / diasPeriodo) * 10) / 10;
 
   // Umbral de 1 km para descartar ruido de GPS — misma lógica que el módulo de Checklists.
@@ -649,32 +703,38 @@ export async function calcularEstatusFlota({
     else conteo.semanales += c._count._all;
     conteoChecklists.set(c.numeroEconomico, conteo);
   }
-  const diasSinDiario = new Map(diasSinDiarioRaw.map((r) => [r.numeroEconomico, r.dias]));
+  const diasSinDiario = agruparDias(diasCambio.filter((d) => !d.conDiario));
+  const diasSinTurno = agruparDias(diasMovSinTurno);
+  const disponibles = new Set(disponiblesAlCorte);
   const ultimoGps = new Map(ultimoGpsRaw.map((r) => [r.numeroEconomico, r.ultimo ? new Date(r.ultimo) : null]));
   const kmPeriodo = new Map(posicionesGpsPeriodo.map((p) => [p.numeroEconomico, p._min.kmValidado !== null && p._max.kmValidado !== null ? p._max.kmValidado - p._min.kmValidado : null]));
   const checklistsPendientes: ChecklistsPorTipo = { diarios: [], semanales: [] };
   const checklistsRealizados: ChecklistsPorTipo = { diarios: [], semanales: [] };
-  const gpsSinReporte: UnidadReporteItem[] = [];
   const gpsSinMovimiento: UnidadReporteItem[] = [];
+  const movimientoSinTurno: UnidadReporteItem[] = [];
+  let sinReporteGps = 0;
   for (const e of [...economicosNoBaja].sort((a, b) => a.localeCompare(b, "es", { numeric: true }))) {
     const conteo = conteoChecklists.get(e) ?? { diarios: 0, semanales: 0 };
-    // Disponibilidad al corte: explica si la unidad estaba en taller, siniestrada, etc.
-    const periodo = periodoPorEconomico.get(e);
-    const disponibilidad = (periodo?.disponible ?? true) ? "Disponible" : `No disponible · ${periodo?.motivo ? LABEL_MOTIVO[periodo.motivo] : "Sin motivo"}`;
     if (conteo.diarios > 0) checklistsRealizados.diarios.push(itemUnidad(e, `${conteo.diarios} diario(s)`));
     const dias = diasSinDiario.get(e);
-    if (dias) checklistsPendientes.diarios.push(itemUnidad(e, `${dias.length} día(s): ${dias.join(", ")}`));
+    if (dias) checklistsPendientes.diarios.push(itemUnidad(e, detalleDias(dias)));
     if (conteo.semanales > 0) checklistsRealizados.semanales.push(itemUnidad(e, `${conteo.semanales} semanal(es)`));
-    else checklistsPendientes.semanales.push(itemUnidad(e, disponibilidad));
+    else if (disponibles.has(e)) checklistsPendientes.semanales.push(itemUnidad(e, "Sin semanal en el periodo"));
+    const sinTurno = diasSinTurno.get(e);
+    if (sinTurno) movimientoSinTurno.push(itemUnidad(e, detalleDias(sinTurno)));
 
+    // Una sola lista «sin movimiento»: incluye las que no reportaron GPS en el periodo.
     const ultimo = ultimoGps.get(e) ?? null;
     if (!ultimo || ultimo < desde) {
-      gpsSinReporte.push(itemUnidad(e, ultimo ? `Último reporte: ${fmtFechaHora(ultimo)}` : "Sin reportes registrados"));
+      sinReporteGps++;
+      gpsSinMovimiento.push(itemUnidad(e, ultimo ? `Sin reporte GPS desde ${fmtDiaHoraMx(ultimo)}` : "Sin reportes registrados"));
     } else if (!economicosMovidos.has(e)) {
       const km = kmPeriodo.get(e);
       gpsSinMovimiento.push(itemUnidad(e, km != null ? `${km} km en el periodo` : "Sin km validado en el periodo"));
     }
   }
+  const checklistDiario = cumplimientoDiario(diasCambio);
+  const checklistSemanal = cumplimientoSemanal(disponiblesAlCorte, new Set(checklistsPorUnidadRaw.filter((c) => c.tipo === "SEMANAL").map((c) => c.numeroEconomico)));
 
   const siniestrosDetalle: SiniestroReporteItem[] = siniestrosPeriodoRaw.map((s) => {
     const reparacion = Number(s.costoReparacion ?? 0);
@@ -730,26 +790,62 @@ export async function calcularEstatusFlota({
   const totalApoyosCompras = apoyosCompras.reduce((acc, a) => acc + a.costo, 0);
   const totalApoyosFinanzas = apoyosFinanzas.reduce((acc, a) => acc + a.costo, 0);
 
-  function armarGastoPorCategoria(
-    porCategoria: { categoria: CategoriaGasto; _sum: { costo: unknown } }[],
-    combustible: { _sum: { costo: unknown } },
-    tag: { _sum: { monto: unknown } }
-  ): { categoria: CategoriaGasto; monto: number }[] {
-    const mapa = new Map<CategoriaGasto, number>();
-    for (const g of porCategoria) mapa.set(g.categoria, Number(g._sum.costo ?? 0));
-    mapa.set("GASOLINA", (mapa.get("GASOLINA") ?? 0) + Number(combustible._sum.costo ?? 0));
-    mapa.set("CASETAS", (mapa.get("CASETAS") ?? 0) + Number(tag._sum.monto ?? 0));
-    return Array.from(mapa, ([categoria, monto]) => ({ categoria, monto }))
-      .filter((g) => g.monto > 0)
-      .sort((a, b) => b.monto - a.monto);
-  }
+  // Gasto por partida de cada rango (periodo, mes en curso, año y meses de mes
+  // contra mes), todo de la misma consulta y con la misma atribución a proyecto.
+  const gastoDe = (rango: keyof RangosGasto) => porCategoria(gastoRaw.map((g) => ({ categoria: g.categoria, monto: g[rango] })));
+  const gastoPorCategoria = gastoDe("periodo");
+  const gastoTotal = sumaMontos(gastoPorCategoria);
+  const gastoPorCategoriaMes = gastoDe("mes");
+  const gastoTotalMes = sumaMontos(gastoPorCategoriaMes);
+  const gastoPorCategoriaAnio = gastoDe("anio");
+  const gastoAcumuladoAnio = sumaMontos(gastoPorCategoriaAnio);
 
-  const gastoPorCategoria = armarGastoPorCategoria(gastosPorCategoria, combustibleAgg, tagAgg);
-  const gastoTotal = gastoPorCategoria.reduce((acc, g) => acc + g.monto, 0);
-  const gastoPorCategoriaMes = armarGastoPorCategoria(gastosPorCategoriaMes, combustibleAggMes, tagAggMes);
-  const gastoTotalMes = gastoPorCategoriaMes.reduce((acc, g) => acc + g.monto, 0);
-  const gastoPorCategoriaAnio = armarGastoPorCategoria(gastosPorCategoriaAnio, combustibleAnioAgg, tagAnioAgg);
-  const gastoAcumuladoAnio = gastoPorCategoriaAnio.reduce((acc, g) => acc + g.monto, 0);
+  const filasProyecto = armarFilasProyecto({
+    proyectos: proyectosAlcance,
+    unidades: economicosNoBaja.map((e) => ({ proyectoId: infoPorEconomico.get(e)?.proyectoId ?? null, disponible: disponibles.has(e), sla: slaPorUnidad.get(e)?.porcentaje ?? null })),
+    gasto: gastoRaw,
+    presupuesto: presupuestoPartidas,
+  });
+  const presupuestoPorPartida = armarPresupuestoPorPartida(presupuestoPartidas, gastoPorCategoriaAnio);
+  const nombreProyecto = new Map(proyectosAlcance.map((p) => [p.id, p.nombre]));
+  const ocSinPagar = armarOcSinPagar(
+    ocRaw.map(({ proyectoId, ...o }) => ({
+      ...o,
+      proyecto: proyectoId ? nombreProyecto.get(proyectoId) ?? null : null,
+      // shortcut: sin proveedor porque puede ser una persona física y la liga del reporte es pública; llenarlo si se confirma que siempre son empresas.
+      proveedor: null,
+      fecha: new Date(o.fecha),
+    }))
+  );
+
+  // Mes contra mes: las mismas funciones que el periodo, con los límites de cada mes completo.
+  const valoresMes = (rango: RangoMes, sla: Map<string, SlaUnidad>, gasto: "mesActual" | "mesAnterior", siniestros: number, dias: DiaCambioOperador[]): ValoresMes => {
+    const estado = estadoAlCorte(periodos, rango.hasta);
+    const conSemanal = new Set(semanalesMeses.filter((c) => c.fecha >= rango.desde && c.fecha <= rango.hasta).map((c) => c.numeroEconomico));
+    return {
+      sla: promedioSla(Array.from(sla.values(), (s) => s.porcentaje)),
+      gasto: gastoDe(gasto),
+      siniestros,
+      pctDiario: cumplimientoDiario(dias).pct,
+      pctSemanal: cumplimientoSemanal(economicosNoBaja.filter((e) => estado.get(e)?.disponible ?? true), conSemanal).pct,
+    };
+  };
+  const mesVsMes = armarMesVsMes(
+    meses,
+    valoresMes(meses.actual, slaMesActual, "mesActual", siniestrosMesActual, diasCambioMesActual),
+    valoresMes(meses.anterior, slaMesAnterior, "mesAnterior", siniestrosMesAnterior, diasCambioMesAnterior)
+  );
+
+  const conteosCuadre = {
+    registradas: economicos.length,
+    bajas: economicos.length - economicosNoBaja.length,
+    activas: economicosNoBaja.length,
+    disponiblesAlCorte: unidadesDisponibles,
+    noDisponiblesAlCorte: unidadesNoDisponibles,
+    gpsMovieron: unidadesMovieron,
+    gpsSinMovimiento: gpsSinMovimiento.length - sinReporteGps,
+    gpsSinReporte: sinReporteGps,
+  };
 
   return {
     proyectoLabel,
@@ -758,7 +854,7 @@ export async function calcularEstatusFlota({
     slaPromedio,
     unidadesDisponibles,
     unidadesNoDisponibles,
-    totalUnidades: economicos.length,
+    totalUnidades: economicosNoBaja.length,
     porEstatus,
     porMotivo,
     indisponibilidadDetalle,
@@ -792,28 +888,31 @@ export async function calcularEstatusFlota({
     camposExtra,
     checklistsPendientes,
     checklistsRealizados,
-    gpsSinReporte,
+    gpsSinReporte: [],
     gpsSinMovimiento,
-    // Contrato dic-2026: los cálculos reales los hace el agente D; aquí van vacíos o con lo ya calculado.
-    resumenTexto: [],
-    filasProyecto: [],
-    cuadre: {
-      registradas: economicos.length,
-      bajas: economicos.length - economicosNoBaja.length,
-      activas: economicosNoBaja.length,
-      disponiblesAlCorte: unidadesDisponibles,
-      noDisponiblesAlCorte: unidadesNoDisponibles,
-      gpsMovieron: unidadesMovieron,
-      gpsSinMovimiento: gpsSinMovimiento.length,
-      gpsSinReporte: gpsSinReporte.length,
-      notas: [],
-    },
-    presupuestoPorPartida: [],
-    ocSinPagar: { total: 0, monto: 0, porEstatus: [], scSinOdc: 0, items: [] },
-    checklistDiario: { diasConCambio: 0, diasConDiario: 0, pct: null },
-    checklistSemanal: { disponibles: unidadesDisponibles, conSemanal: 0, pct: null },
-    movimientoSinTurno: [],
-    mesVsMes: null,
+    resumenTexto: armarResumenTexto({
+      cuadre: conteosCuadre,
+      slaPromedio,
+      hasta,
+      gastoTotal,
+      gastoPorCategoria,
+      anio: inicioAnio.getUTCFullYear(),
+      presupuestoAnual,
+      gastoAcumuladoAnio,
+      presupuestoPorPartida,
+      checklistDiario,
+      checklistSemanal,
+      movimientoSinTurno: movimientoSinTurno.length,
+      ocSinPagar,
+    }),
+    filasProyecto,
+    cuadre: { ...conteosCuadre, notas: notasCuadre({ cuadre: conteosCuadre, porMotivo, slaPromedio, desde, hasta, checklistDiario, checklistSemanal, filasProyecto }) },
+    presupuestoPorPartida,
+    ocSinPagar,
+    checklistDiario,
+    checklistSemanal,
+    movimientoSinTurno,
+    mesVsMes,
   };
 }
 
