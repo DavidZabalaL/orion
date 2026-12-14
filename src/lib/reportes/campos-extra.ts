@@ -7,6 +7,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { obtenerDataset, obtenerCampo, type DatasetMeta, type CampoMeta } from "@/lib/bi/metadata";
 import { ejecutarSimple } from "@/lib/bi/motor-consultas";
+import { inicioDelDiaMx } from "@/lib/bi/ventana-reporte";
 import {
   VISUALIZACION_SUGERIDA,
   type AgrupacionTemporal,
@@ -126,7 +127,7 @@ export async function calcularCamposExtra(
     // acumulado sobre un rango de un año).
     const calcularAcumuladoAnio = async (): Promise<CampoExtraResultado["acumuladoAnio"]> => {
       if (!sel.mostrarAcumuladoAnio || !periodoAcotado) return undefined;
-      const anio = hasta.getUTCFullYear();
+      const anio = inicioDelDiaMx(hasta).getUTCFullYear(); // año de la fecha de México: el corte del 31-dic (05:59Z del 1-ene) sigue en ese año
       const inicioAnio = new Date(Date.UTC(anio, 0, 1));
       const dato = await calcularValorEnRango(dataset, campo, tipoVisualizacion, proyectoIds, inicioAnio, hasta, true);
       return { anio, ...dato };

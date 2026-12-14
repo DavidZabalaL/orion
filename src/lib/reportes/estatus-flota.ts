@@ -497,7 +497,7 @@ export async function calcularEstatusFlota({
   ] = await Promise.all([
     economicosEnMantenimiento.length > 0
       ? prisma.gastoVehicular.findMany({
-          where: { numeroEconomico: { in: economicosEnMantenimiento }, categoria: { in: CATEGORIAS_MANTENIMIENTO }, fecha: { gte: desde, lte: hasta } },
+          where: { numeroEconomico: { in: economicosEnMantenimiento }, categoria: { in: CATEGORIAS_MANTENIMIENTO }, estatus: { not: "CANCELADO" }, fecha: { gte: desde, lte: hasta } },
           orderBy: { fecha: "desc" },
           select: { numeroEconomico: true, categoria: true, fechaIngresoTaller: true, fechaEstimadaSalida: true, costo: true },
         })
@@ -568,7 +568,7 @@ export async function calcularEstatusFlota({
           {
             OR: [
               { fecha: { gte: desde, lte: hasta } },
-              { estatus: { not: "REALIZADO" }, fecha: { lte: hasta } },
+              { estatus: { notIn: ["REALIZADO", "PAGADO", "CANCELADO"] }, fecha: { lte: hasta } },
             ],
           },
         ],
