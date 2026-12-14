@@ -15,6 +15,7 @@ import { requerirPermisoModulo, puedeUsarGaleriaChecklist, puedeIndicarApoyoOper
 import { proyectosPermitidosParaModulo } from "@/lib/proyectos-usuario";
 import { inicioDeHoyMx as inicioDeHoy, inicioDeSemanaMx } from "@/lib/timezone";
 import { resolverIdentidadTurno, mismaIdentidad } from "@/lib/identidad-turno";
+import { diasConCambioDeOperador, diasConMovimientoSinTurno } from "@/lib/checklist-turno";
 import { TIPO_VEHICULO_LABEL } from "@/lib/estatus";
 import type { TipoVehiculo } from "@/generated/prisma/enums";
 
@@ -30,13 +31,13 @@ const LIMITE_CHECKLISTS_HOY = 300;
 export default async function ChecklistPage({
   searchParams,
 }: {
-  searchParams: Promise<{ proyectoId?: string; tipoVehiculo?: string }>;
+  searchParams: Promise<{ proyectoId?: string; tipoVehiculo?: string; diario?: string }>;
 }) {
   await requerirPermisoModulo("A.1");
 
   const proyectosPermitidos = await proyectosPermitidosParaModulo("A.1");
   const esAdmin = proyectosPermitidos === null;
-  const { proyectoId, tipoVehiculo } = await searchParams;
+  const { proyectoId, tipoVehiculo, diario } = await searchParams;
 
   // Filtro de permisos (siempre) + lo que la persona haya elegido en el
   // selector de arriba (opcional) — se combinan para las listas de abajo, sin
@@ -50,7 +51,8 @@ export default async function ChecklistPage({
   const filtroListas = { ...filtroProyecto, ...filtroSeleccion };
 
   const inicioHoy = inicioDeHoy();
-  const fechaHoraActual = new Date().toISOString();
+  const ahora = new Date();
+  const fechaHoraActual = ahora.toISOString();
 
   const [unidades, proyectos, checklistsDiarios, checklistsSemanales, checklistsCombustible, checklistsReporteFalla, sinCapturaHoy, indicadoresChecklist, precioPromedioLitroCombustible, semanalesSemana] = await Promise.all([
     prisma.unidad.findMany({
@@ -128,41 +130,21 @@ export default async function ChecklistPage({
   const unidadesFiltradas = unidades.filter((u) => (!proyectoId || u.proyectoId === proyectoId) && (!tipoVehiculo || u.tipoVehiculo === tipoVehiculo));
   const sinDiario = new Set(sinCapturaHoy.map((u) => u.numeroEconomico));
   const conSemanal = new Set(semanalesSemana.map((c) => c.numeroEconomico));
-  const pendientesDiario = unidadesFiltradas.filter((u) => sinDiario.has(u.numeroEconomico)).length;
+  const realizadosDiario = unidadesFiltradas.filter((u) => !sinDiario.has(u.numeroEconomico)).length;
   const pendientesSemanal = unidadesFiltradas.filter((u) => !conSemanal.has(u.numeroEconomico)).length;
-
-  // De las unidades sin checklist hoy, solo alertar por las que sí se
-  // movieron (según GPS) — una unidad que no se movió no tuvo actividad que
-  // reportar, así que no debe generar la alerta de "falta checklist".
-  const posicionesHoy = sinCapturaHoy.length
-    ? await prisma.posicionGPS.findMany({
-        where: { numeroEconomico: { in: sinCapturaHoy.map((u) => u.numeroEconomico) }, timestamp: { gte: inicioHoy }, kmValidado: { not: null } },
-        select: { numeroEconomico: true, kmValidado: true },
-      })
-    : [];
-  const kmPorUnidad = new Map<string, { min: number; max: number }>();
-  for (const p of posicionesHoy) {
-    const km = p.kmValidado!;
-    const actual = kmPorUnidad.get(p.numeroEconomico);
-    if (!actual) kmPorUnidad.set(p.numeroEconomico, { min: km, max: km });
-    else {
-      actual.min = Math.min(actual.min, km);
-      actual.max = Math.max(actual.max, km);
-    }
-  }
-  // Umbral de 1km para no marcar como "se movió" el ruido normal del GPS.
-  const UMBRAL_MOVIMIENTO_KM = 1;
-  const sinCapturaMovieron = sinCapturaHoy.filter((u) => {
-    const rango = kmPorUnidad.get(u.numeroEconomico);
-    return rango && rango.max - rango.min >= UMBRAL_MOVIMIENTO_KM;
-  });
 
   // Quién tiene activa cada unidad en "Mi Turno" ahora mismo — se autocompleta
   // como responsable del checklist en vez de un catálogo de personal por área
   // (ver WizardDiario), porque quien hace el checklist es quien tomó la unidad,
   // no un dato administrativo aparte. Solo esa misma persona puede completar
   // su checklist (se revalida server-side en crearChecklist).
-  const [sesionesAbiertas, identidadPropia, permitirGaleriaFotos, permitirApoyoOperador] = await Promise.all([
+  //
+  // Regla dic-2026 (src/lib/checklist-turno.ts): el diario solo se pide el día
+  // en que la unidad cambia de operador en Mi Turno; «movimiento sin turno»
+  // (se movió ≥ 1 km según GPS sin nadie con la unidad tomada) es una alerta,
+  // aquí de los últimos 7 días con hoy. Ambos sobre las unidades del filtro.
+  const economicosFiltrados = unidadesFiltradas.map((u) => u.numeroEconomico);
+  const [sesionesAbiertas, identidadPropia, permitirGaleriaFotos, permitirApoyoOperador, cambiosHoy, movimientoSinTurno] = await Promise.all([
     prisma.bitacoraUsoUnidad.findMany({
       where: { numeroEconomico: { in: unidades.map((u) => u.numeroEconomico) }, fin: null },
       include: { operador: { select: { nombre: true } }, usuario: { select: { nombre: true } } },
@@ -170,6 +152,8 @@ export default async function ChecklistPage({
     resolverIdentidadTurno(),
     puedeUsarGaleriaChecklist(),
     puedeIndicarApoyoOperador(),
+    diasConCambioDeOperador(economicosFiltrados, inicioHoy, ahora),
+    diasConMovimientoSinTurno(economicosFiltrados, new Date(inicioHoy.getTime() - 6 * 24 * 3_600_000), ahora),
   ]);
   const responsablePorUnidad = new Map(
     sesionesAbiertas.map((s) => [
@@ -181,11 +165,11 @@ export default async function ChecklistPage({
     ])
   );
 
-  // Unidades tomadas (sesión abierta en "Mi Turno") que a esta hora siguen sin
-  // checklist diario capturado — intersección entre sinCapturaHoy (ya filtrado
-  // por proyecto/tipo elegidos) y responsablePorUnidad (sesiones abiertas).
-  const tomadasSinChecklist = sinCapturaHoy
-    .filter((u) => responsablePorUnidad.has(u.numeroEconomico))
+  // Diarios pendientes: unidades que hoy cambiaron de operador y siguen sin
+  // checklist diario. "Tomada por" = quien la tiene ahora (— si ya la liberó).
+  const conCambioSinDiario = new Set(cambiosHoy.filter((c) => !c.conDiario).map((c) => c.numeroEconomico));
+  const diariosPendientes = sinCapturaHoy
+    .filter((u) => conCambioSinDiario.has(u.numeroEconomico))
     .map((u) => ({
       numeroEconomico: u.numeroEconomico,
       marca: u.marca,
@@ -194,6 +178,15 @@ export default async function ChecklistPage({
       proyectoNombre: u.proyecto?.nombre ?? null,
       responsable: responsablePorUnidad.get(u.numeroEconomico)?.nombre ?? null,
     }));
+  // ?diario=XX-000 lo manda Mi Turno al cambiar de operador: abre el diario solo si de verdad está pendiente.
+  const diarioUnidad = diario && conCambioSinDiario.has(diario) ? diario : undefined;
+
+  // Movimiento sin turno agrupado por unidad, con los días como DD/MM.
+  const proyectoDe = new Map(unidades.map((u) => [u.numeroEconomico, u.proyecto?.nombre ?? "Sin proyecto"]));
+  const diasSinTurno = new Map<string, string[]>();
+  for (const m of movimientoSinTurno) {
+    diasSinTurno.set(m.numeroEconomico, [...(diasSinTurno.get(m.numeroEconomico) ?? []), `${m.dia.slice(8, 10)}/${m.dia.slice(5, 7)}`]);
+  }
 
   const unidadesWizard = unidades.map((u) => {
     const responsable = responsablePorUnidad.get(u.numeroEconomico) ?? null;
@@ -266,9 +259,10 @@ export default async function ChecklistPage({
         fechaHoraActual={fechaHoraActual}
         permitirGaleriaFotos={permitirGaleriaFotos}
         permitirApoyoOperador={permitirApoyoOperador}
+        diarioUnidad={diarioUnidad}
       />
 
-      {sinCapturaMovieron.length > 0 && (
+      {diasSinTurno.size > 0 && (
         <div
           className="rounded-md px-4 py-3"
           style={{
@@ -278,8 +272,14 @@ export default async function ChecklistPage({
             color: "var(--color-status-revision)",
           }}
         >
-          {sinCapturaMovieron.length} unidad(es) se movieron hoy (según GPS) sin checklist diario:{" "}
-          {sinCapturaMovieron.map((u) => u.numeroEconomico).join(", ")}
+          <strong>Movimiento sin turno (últimos 7 días):</strong> {diasSinTurno.size} unidad(es) se movieron ≥ 1 km según GPS sin que nadie las tuviera tomadas en Mi Turno.
+          <ul className="mt-1 list-disc pl-5">
+            {[...diasSinTurno].map(([numeroEconomico, dias]) => (
+              <li key={numeroEconomico}>
+                {numeroEconomico} · {proyectoDe.get(numeroEconomico)} — {dias.join(", ")}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -322,7 +322,7 @@ export default async function ChecklistPage({
       </p>
       <div className="flex flex-wrap gap-x-6 gap-y-1 -mt-4" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text)" }}>
         <span>
-          <strong style={{ color: "var(--sidebar-text-active)" }}>Diarios de hoy:</strong> {unidadesFiltradas.length - pendientesDiario} realizados · {pendientesDiario} pendientes
+          <strong style={{ color: "var(--sidebar-text-active)" }}>Diarios de hoy:</strong> {realizadosDiario} realizados · {diariosPendientes.length} pendientes por cambio de operador
         </span>
         <span>
           <strong style={{ color: "var(--sidebar-text-active)" }}>Semanales de esta semana:</strong> {unidadesFiltradas.length - pendientesSemanal} realizados · {pendientesSemanal} pendientes
@@ -334,8 +334,8 @@ export default async function ChecklistPage({
         <SeccionColapsable id="indicadores" titulo="Indicadores (último checklist semanal de cada unidad)">
           <IndicadoresChecklist unidades={JSON.parse(JSON.stringify(indicadoresChecklist))} />
         </SeccionColapsable>
-        <SeccionColapsable id="tomadas" titulo={`Tomadas sin checklist (${tomadasSinChecklist.length})`}>
-          <TomadasSinChecklistLista unidades={tomadasSinChecklist} />
+        <SeccionColapsable id="tomadas" titulo={`Diarios pendientes por cambio de operador (${diariosPendientes.length})`}>
+          <TomadasSinChecklistLista unidades={diariosPendientes} />
         </SeccionColapsable>
         <SeccionColapsable id="diarios" titulo={`Checklists diarios de hoy (${checklistsDiarios.length})`}>
           <ChecklistLista checklists={JSON.parse(JSON.stringify(checklistsDiarios))} />

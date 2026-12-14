@@ -33,6 +33,8 @@ type Props = {
   fechaHoraActual: string;
   /** Gerencial/Control Vehicular pueden elegir fotos ya tomadas (ej. recibidas por WhatsApp) para cualquier evidencia; el resto de roles solo puede usar la cámara, salvo la licencia (siempre permite galería). */
   permitirGaleriaFotos?: boolean;
+  /** Unidad ya elegida al abrir (la que cambió de operador en Mi Turno). */
+  numeroEconomicoInicial?: string;
   onTerminar: () => void;
   onCancelar: () => void;
 };
@@ -133,13 +135,15 @@ function BarraProgreso({ actual, total }: { actual: number; total: number }) {
 
 // ─── componente principal ─────────────────────────────────────────────────────
 
-export function WizardDiario({ unidades, proyectos, esAdmin, fechaHoraActual, permitirGaleriaFotos = false, onTerminar, onCancelar }: Props) {
+export function WizardDiario({ unidades, proyectos, esAdmin, fechaHoraActual, permitirGaleriaFotos = false, numeroEconomicoInicial, onTerminar, onCancelar }: Props) {
   const [borradorInicial] = useState(() => leerBorrador<Borrador>(CLAVE_BORRADOR));
+  // Un borrador con unidad ya elegida manda sobre la preselección: no se pierde lo ya capturado.
+  const preseleccion = borradorInicial?.numeroEconomico ? undefined : unidades.find((u) => u.numeroEconomico === numeroEconomicoInicial);
 
   const [fase, setFase] = useState<Fase>(borradorInicial?.fase ?? "identificacion");
   const [idx, setIdx] = useState(borradorInicial?.idx ?? 0);
-  const [proyectoFiltro, setProyectoFiltro] = useState(borradorInicial?.proyectoFiltro ?? proyectos[0]?.id ?? "");
-  const [numeroEconomico, setNumeroEconomico] = useState(borradorInicial?.numeroEconomico ?? "");
+  const [proyectoFiltro, setProyectoFiltro] = useState(preseleccion ? (preseleccion.proyectoId ?? "") : (borradorInicial?.proyectoFiltro ?? proyectos[0]?.id ?? ""));
+  const [numeroEconomico, setNumeroEconomico] = useState(preseleccion?.numeroEconomico ?? borradorInicial?.numeroEconomico ?? "");
 
   // Guia phase
   const [estados, setEstados] = useState<Record<string, "ok" | "revisar">>(borradorInicial?.estados ?? {});

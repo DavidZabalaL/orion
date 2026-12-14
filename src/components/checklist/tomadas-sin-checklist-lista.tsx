@@ -14,7 +14,7 @@ export type TomadaSinChecklistRow = {
   responsable: string | null;
 };
 
-/** Unidades con una sesión de "Mi Turno" abierta (tomadas) que aún no tienen checklist diario capturado hoy. */
+/** Unidades que hoy cambiaron de operador en "Mi Turno" y aún no tienen checklist diario (responsable = quien la tiene tomada ahora). */
 export function TomadasSinChecklistLista({ unidades }: { unidades: TomadaSinChecklistRow[] }) {
   const [busqueda, setBusqueda] = useState("");
 
@@ -28,7 +28,7 @@ export function TomadasSinChecklistLista({ unidades }: { unidades: TomadaSinChec
     <div className="flex flex-col gap-3">
       <BuscadorTexto value={busqueda} onChange={setBusqueda} placeholder="Buscar número económico…" />
       {filtradas.length === 0 ? (
-        <EmptyState>Sin unidades tomadas pendientes de checklist.</EmptyState>
+        <EmptyState>Sin diarios pendientes por cambio de operador.</EmptyState>
       ) : (
         <Table headers={["Unidad", "Descripción", "Proyecto", "Tomada por"]} minWidth={620}>
           {filtradas.map((u) => (

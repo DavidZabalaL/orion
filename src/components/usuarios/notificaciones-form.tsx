@@ -133,7 +133,7 @@ export function NotificacionesForm({ config }: { config: Config }) {
       </Bloque>
 
       <Bloque titulo="Checklist diario (Módulo I)">
-        <Toggle name="alertaChecklistFaltanteActiva" defaultChecked={config.alertaChecklistFaltanteActiva} label="Recordatorio si una unidad activa no capturó checklist" />
+        <Toggle name="alertaChecklistFaltanteActiva" defaultChecked={config.alertaChecklistFaltanteActiva} label="Recordatorio si una unidad que cambió de operador no capturó su checklist diario" />
         <div>
           <label style={labelStyle}>Hora límite de captura</label>
           <input name="alertaChecklistHoraLimite" type="time" defaultValue={config.alertaChecklistHoraLimite} style={{ ...fieldStyle, maxWidth: 160 }} />

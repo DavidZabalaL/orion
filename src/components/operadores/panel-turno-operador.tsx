@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Car, Clock, CheckCircle2, LogIn, LogOut, RefreshCw, Search } from "lucide-react";
 import { tomarUnidad, liberarUnidad, type DatosTurno } from "@/app/(app)/operador/turno/actions";
 
@@ -18,6 +19,7 @@ function hora(fecha: Date): string {
 }
 
 export function PanelTurnoOperador({ datos }: { datos: DatosTurno }) {
+  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [unidadSeleccionada, setUnidadSeleccionada] = useState(
     datos.sesionActiva?.numeroEconomico ?? ""
@@ -43,7 +45,9 @@ export function PanelTurnoOperador({ datos }: { datos: DatosTurno }) {
     setError(null);
     startTransition(async () => {
       const res = await tomarUnidad(unidadSeleccionada);
-      if (!res.ok) setError(res.error ?? "Error al tomar la unidad.");
+      if (!res.ok) { setError(res.error ?? "Error al tomar la unidad."); return; }
+      // Cambio de operador: se llena ya el checklist diario de esta unidad (lo abre /checklist).
+      if (res.requiereDiario) router.push(`/checklist?diario=${encodeURIComponent(unidadSeleccionada)}`);
     });
   }
 

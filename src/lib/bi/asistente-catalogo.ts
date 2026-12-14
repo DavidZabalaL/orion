@@ -45,7 +45,8 @@ export const METRICAS_ASISTENTE: MetricaAsistente[] = [
   { id: "km_recorridos", grupo: "Operación", descripcion: "Km entre cargas de combustible (GPS o captura).", metrica: { ...bi("combustible", "kmRecorridos", "suma"), nombre: "Km recorridos" } },
   { id: "rendimiento_real", grupo: "Operación", descripcion: "Promedio de km/L por carga.", mejorSi: "alto", metrica: { ...bi("combustible", "rendimientoCalculado", "promedio"), nombre: "Rendimiento real" } },
   { id: "disponibilidad", grupo: "Operación", descripcion: "% del tiempo que la unidad estuvo disponible.", mejorSi: "alto", metrica: { tipo: "sla", nombre: "Disponibilidad" } },
-  { id: "checklists", grupo: "Operación", descripcion: "Checklists diarios realizados.", mejorSi: "alto", metrica: { ...bi("checklist", "tipo", "conteo", [{ campoId: "tipo", valores: ["DIARIO"] }]), nombre: "Checklists diarios" } },
+  // Sin semáforo: desde dic-2026 el diario solo se pide al cambiar de operador, así que más diarios no es mejor.
+  { id: "checklists", grupo: "Operación", descripcion: "Checklists diarios realizados (se piden al cambiar de operador en Mi Turno).", metrica: { ...bi("checklist", "tipo", "conteo", [{ campoId: "tipo", valores: ["DIARIO"] }]), nombre: "Checklists diarios" } },
   { id: "checklists_semanales", grupo: "Operación", descripcion: "Checklists semanales realizados.", mejorSi: "alto", metrica: { ...bi("checklist", "tipo", "conteo", [{ campoId: "tipo", valores: ["SEMANAL"] }]), nombre: "Checklists semanales" } },
   { id: "siniestros", grupo: "Operación", descripcion: "Siniestros registrados.", mejorSi: "bajo", metrica: { ...bi("siniestros", "numeroEconomico", "conteo"), nombre: "Siniestros" } },
   // ── Cruces (cociente entre dos fuentes) ──

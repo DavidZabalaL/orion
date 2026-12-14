@@ -49,12 +49,14 @@ type Props = {
   fechaHoraActual: string;
   permitirGaleriaFotos: boolean;
   permitirApoyoOperador: boolean;
+  /** Unidad que acaba de cambiar de operador en Mi Turno y aún no tiene diario hoy: abre el diario con ella preseleccionada. */
+  diarioUnidad?: string;
 };
 
-export function ChecklistEntrada({ unidades, proyectos, esAdmin, fechaHoraActual, permitirGaleriaFotos, permitirApoyoOperador }: Props) {
+export function ChecklistEntrada({ unidades, proyectos, esAdmin, fechaHoraActual, permitirGaleriaFotos, permitirApoyoOperador, diarioUnidad }: Props) {
   const router = useRouter();
-  // El servidor pinta siempre las tarjetas (null); el wizard en curso se lee ya en el cliente, sin desajuste de hidratación.
-  const enCurso = useSyncExternalStore(sinSuscripcion, leerEnCurso, () => null);
+  // El servidor pinta siempre las tarjetas (null); el wizard en curso (o el diario que pide Mi Turno) se decide ya en el cliente, sin desajuste de hidratación.
+  const enCurso = useSyncExternalStore(sinSuscripcion, () => (diarioUnidad ? "diario" : leerEnCurso()), () => null);
   // undefined = aún sin decidir; se fija una sola vez para que borrar el borrador al terminar no cierre el wizard.
   const [activo, setActivo] = useState<TipoChecklist | null | undefined>(undefined);
   if (activo === undefined && enCurso) setActivo(enCurso);
@@ -76,15 +78,26 @@ export function ChecklistEntrada({ unidades, proyectos, esAdmin, fechaHoraActual
 
   if (activo === "diario") {
     return (
-      <WizardDiario
-        unidades={unidades}
-        proyectos={proyectos}
-        esAdmin={esAdmin}
-        fechaHoraActual={fechaHoraActual}
-        permitirGaleriaFotos={permitirGaleriaFotos}
-        onTerminar={alTerminar}
-        onCancelar={() => abrir(null)}
-      />
+      <>
+        {diarioUnidad && (
+          <div
+            className="rounded-md px-4 py-3"
+            style={{ background: "var(--status-revision-bg)", color: "var(--color-status-revision)", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)" }}
+          >
+            Cambio de operador: llena el checklist diario de <strong>{diarioUnidad}</strong>
+          </div>
+        )}
+        <WizardDiario
+          unidades={unidades}
+          proyectos={proyectos}
+          esAdmin={esAdmin}
+          fechaHoraActual={fechaHoraActual}
+          permitirGaleriaFotos={permitirGaleriaFotos}
+          numeroEconomicoInicial={diarioUnidad}
+          onTerminar={alTerminar}
+          onCancelar={() => abrir(null)}
+        />
+      </>
     );
   }
 
