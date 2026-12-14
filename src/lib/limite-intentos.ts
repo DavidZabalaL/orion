@@ -57,3 +57,22 @@ export async function consumirCuotaUsuario(
   await prisma.intentoAcceso.create({ data: { tipo, clave: usuarioId, ip: null, exitoso: true } });
   return true;
 }
+
+export type LimiteVentana = { max: number; ventanaMs: number };
+
+/**
+ * Igual que `consumirCuotaUsuario`, pero por cualquier clave (ej. el id de una
+ * foto del reporte público) y con varias ventanas a la vez (ej. 10/min y
+ * 60/día). Registra un solo consumo si cabe en todas; si no, devuelve el
+ * límite que se alcanzó, para poder decirlo en el mensaje.
+ */
+export async function consumirCuotaClave(tipo: "agente_reporte", clave: string, limites: LimiteVentana[]): Promise<LimiteVentana | null> {
+  const ahora = Date.now();
+  const conteos = await Promise.all(
+    limites.map((l) => prisma.intentoAcceso.count({ where: { tipo, clave, createdAt: { gte: new Date(ahora - l.ventanaMs) } } })),
+  );
+  const excedido = limites.find((l, i) => conteos[i] >= l.max);
+  if (excedido) return excedido;
+  await prisma.intentoAcceso.create({ data: { tipo, clave, ip: null, exitoso: true } });
+  return null;
+}
