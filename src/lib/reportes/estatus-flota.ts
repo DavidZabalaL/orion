@@ -101,6 +101,87 @@ export type FlotaProyecto = {
   total: number;
 };
 
+/** Una fila de la tabla «Por proyecto» de arriba del reporte. Mismas fuentes y criterios que los totales del alcance, para que las filas sumen el total. */
+export type FilaProyectoReporte = {
+  proyecto: string;
+  /** Unidades activas (no BAJA) = disponiblesAlCorte + noDisponiblesAlCorte. */
+  totalUnidades: number;
+  disponiblesAlCorte: number;
+  noDisponiblesAlCorte: number;
+  slaPromedio: number | null;
+  /** Gasto del periodo [desde, hasta] por partida — mismas 3 fuentes que `gastoPorCategoria`. */
+  gastoPorCategoria: { categoria: CategoriaGasto; monto: number }[];
+  gastoTotal: number;
+  /** Presupuesto del año de `hasta` (suma de PresupuestoPartida) y ejercido del 1 de enero a `hasta`. */
+  presupuestoAnual: number;
+  gastoAcumuladoAnio: number;
+  /** gastoAcumuladoAnio / presupuestoAnual × 100, SIN tope (rojo solo si > 100). null sin presupuesto. */
+  pctPresupuestoAnual: number | null;
+};
+
+/** De dónde sale cada número de unidades del alcance, para que se lean juntos sin conocer la plataforma. */
+export type CuadreUnidades = {
+  /** Todas las unidades del alcance, incluidas las de BAJA. */
+  registradas: number;
+  bajas: number;
+  /** registradas − bajas = disponiblesAlCorte + noDisponiblesAlCorte. */
+  activas: number;
+  disponiblesAlCorte: number;
+  noDisponiblesAlCorte: number;
+  /** GPS de las activas en el periodo: gpsMovieron + gpsSinMovimiento + gpsSinReporte = activas. */
+  gpsMovieron: number;
+  gpsSinMovimiento: number;
+  gpsSinReporte: number;
+  /** Explicaciones en texto llano, armadas con reglas fijas (sin IA) — ej. por qué el SLA del periodo y el conteo al corte difieren. */
+  notas: string[];
+};
+
+/** Presupuesto anual vs. ejercido a la fecha, por partida (año de `hasta`). Gasto de una partida sin presupuesto: presupuestoAnual 0 y pct null. */
+export type PresupuestoPartidaReporte = {
+  categoria: CategoriaGasto;
+  presupuestoAnual: number;
+  ejercido: number;
+  /** ejercido / presupuestoAnual × 100, SIN tope (rojo solo si > 100). */
+  pct: number | null;
+};
+
+export type OcSinPagarItem = {
+  id: string;
+  proyecto: string | null;
+  numeroEconomico: string | null;
+  categoria: CategoriaGasto;
+  estatus: EstatusGasto;
+  sc: string | null;
+  odc: string | null;
+  proveedor: string | null;
+  fecha: Date;
+  costo: number;
+};
+
+/** Gastos con SC u ODC que no están PAGADO ni CANCELADO (todas, incluidas REALIZADO), al corte `hasta`. */
+export type OcSinPagarReporte = {
+  total: number;
+  monto: number;
+  porEstatus: { estatus: EstatusGasto; cantidad: number; monto: number }[];
+  /** Con solicitud de compra (SC) pero todavía sin orden de compra (ODC). */
+  scSinOdc: number;
+  items: OcSinPagarItem[];
+};
+
+/** Mes contra mes con meses COMPLETOS: el último mes cerrado antes de `hasta` contra el anterior. */
+export type MesVsMesReporte = {
+  mesActual: { etiqueta: string; desde: Date; hasta: Date };
+  mesAnterior: { etiqueta: string; desde: Date; hasta: Date };
+  filas: {
+    indicador: string;
+    actual: number | null;
+    anterior: number | null;
+    formato: "pct" | "mxn" | "num";
+    /** true si subir es bueno (ej. SLA); false si subir es malo (ej. gasto, siniestros). */
+    mejorSiSube: boolean;
+  }[];
+};
+
 export type EstatusFlota = {
   proyectoLabel: string;
   desde: Date;
@@ -172,6 +253,23 @@ export type EstatusFlota = {
   gpsSinReporte: UnidadReporteItem[];
   /** Unidades (no BAJA) que sí reportaron GPS en el periodo pero recorrieron menos de 1 km. */
   gpsSinMovimiento: UnidadReporteItem[];
+
+  // ── Contrato dic-2026 (rama feat/reporte-en-linea) ─────────────────────────
+  /** Resumen breve en viñetas, armado con reglas fijas (sin IA). */
+  resumenTexto: string[];
+  /** Tabla «Por proyecto»: una fila por proyecto del alcance. */
+  filasProyecto: FilaProyectoReporte[];
+  cuadre: CuadreUnidades;
+  presupuestoPorPartida: PresupuestoPartidaReporte[];
+  ocSinPagar: OcSinPagarReporte;
+  /** Base = días en que la unidad cambió de operador en Mi Turno (ver src/lib/checklist-turno.ts). Reemplaza unidadesConChecklistDiario/pctChecklistDiario. */
+  checklistDiario: { diasConCambio: number; diasConDiario: number; pct: number | null };
+  /** Base = unidades disponibles al corte. Reemplaza unidadesConChecklistSemanal/pctChecklistSemanal. */
+  checklistSemanal: { disponibles: number; conSemanal: number; pct: number | null };
+  /** Alerta: unidades con días de movimiento GPS (≥ 1 km) sin nadie con la unidad tomada en Mi Turno; `detalle` lista los días. */
+  movimientoSinTurno: UnidadReporteItem[];
+  /** null cuando no se calcula (ej. sin un mes completo anterior con datos). */
+  mesVsMes: MesVsMesReporte | null;
 };
 
 /**
@@ -696,6 +794,26 @@ export async function calcularEstatusFlota({
     checklistsRealizados,
     gpsSinReporte,
     gpsSinMovimiento,
+    // Contrato dic-2026: los cálculos reales los hace el agente D; aquí van vacíos o con lo ya calculado.
+    resumenTexto: [],
+    filasProyecto: [],
+    cuadre: {
+      registradas: economicos.length,
+      bajas: economicos.length - economicosNoBaja.length,
+      activas: economicosNoBaja.length,
+      disponiblesAlCorte: unidadesDisponibles,
+      noDisponiblesAlCorte: unidadesNoDisponibles,
+      gpsMovieron: unidadesMovieron,
+      gpsSinMovimiento: gpsSinMovimiento.length,
+      gpsSinReporte: gpsSinReporte.length,
+      notas: [],
+    },
+    presupuestoPorPartida: [],
+    ocSinPagar: { total: 0, monto: 0, porEstatus: [], scSinOdc: 0, items: [] },
+    checklistDiario: { diasConCambio: 0, diasConDiario: 0, pct: null },
+    checklistSemanal: { disponibles: unidadesDisponibles, conSemanal: 0, pct: null },
+    movimientoSinTurno: [],
+    mesVsMes: null,
   };
 }
 

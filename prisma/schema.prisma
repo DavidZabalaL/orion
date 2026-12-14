@@ -343,6 +343,7 @@ model Usuario {
   documentosVerificados               DocumentoOperador[]
   documentosUnidadCargados            DocumentoUnidad[]
   reportesProgramados                 ReporteProgramado[]
+  reportesGenerados                   ReporteGenerado[]
   configuracionesNotificaciones       ConfiguracionNotificaciones[]
   presupuestosPartidaCargados         PresupuestoPartida[]
   notificacionesLeidas                NotificacionLeida[]
@@ -1094,6 +1095,7 @@ model ReporteProgramado {
   ultimoErrorDetalle String?
 
   ejecuciones EjecucionReporteProgramado[]
+  generados   ReporteGenerado[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1112,6 +1114,30 @@ model EjecucionReporteProgramado {
   destinatariosCount Int               @default(0)
 
   @@index([reporteId, ejecutadoEn])
+}
+
+/// Foto de un reporte de Estatus de flota ya calculado — la página pública
+/// /r/[token] la muestra sin iniciar sesión (liga no indexada). Históricos =
+/// otras fotos del mismo reporte programado. Ver src/lib/reportes/reporte-generado.ts.
+model ReporteGenerado {
+  id                  String             @id @default(cuid())
+  /// Aleatorio, no adivinable; «Generar enlace nuevo» lo reemplaza para invalidar ligas filtradas.
+  token               String             @unique
+  reporteProgramadoId String?
+  reporteProgramado   ReporteProgramado? @relation(fields: [reporteProgramadoId], references: [id], onDelete: SetNull)
+  desde               DateTime
+  hasta               DateTime
+  /// EstatusFlotaReporte serializado (fechas como texto ISO).
+  datos               Json
+  /// ConfigReporteGenerado: nombre, secciones, alcance de proyectos.
+  config              Json
+  /// true = reconstruido después con las reglas vigentes (backfill), no lo que se envió en su momento.
+  recalculado         Boolean            @default(false)
+  creadoPorId         String?
+  creadoPor           Usuario?           @relation(fields: [creadoPorId], references: [id], onDelete: SetNull)
+  creadoEn            DateTime           @default(now())
+
+  @@index([reporteProgramadoId, hasta])
 }
 
 // ───────────────────────── CONFIGURACIÓN DE ALERTAS / NOTIFICACIONES ─────────────────────────

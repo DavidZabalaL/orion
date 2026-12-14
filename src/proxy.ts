@@ -37,6 +37,9 @@ export const config = {
   // recuperar-contrasena: mismo caso, para restablecer una contraseña ya
   // existente en vez de aceptar una invitación nueva. registro-operador:
   // autorregistro de Operadores validado contra el padrón de personal activo
-  // (ver src/app/registro-operador) — tampoco hay sesión previa.
-  matcher: ["/((?!api/auth|api/exec|api/cron|iniciar-sesion|invitacion|recuperar-contrasena|registro-operador|_next/static|_next/image|favicon.ico|icon\\.png|icon\\.svg).*)"],
+  // (ver src/app/registro-operador) — tampoco hay sesión previa. r/ y
+  // api/reporte/: liga pública del reporte de Estatus de flota y su agente de
+  // IA — sin sesión, las protege el token aleatorio de la liga (ver
+  // src/lib/reportes/reporte-generado.ts); la página se marca noindex.
+  matcher: ["/((?!api/auth|api/exec|api/cron|api/reporte/|r/|iniciar-sesion|invitacion|recuperar-contrasena|registro-operador|_next/static|_next/image|favicon.ico|icon\\.png|icon\\.svg).*)"],
 };

@@ -7,47 +7,59 @@
  */
 export type SeccionReporteId =
   | "indicadoresDashboard"
-  | "resumen"
-  | "disponibilidadGasto"
+  | "resumenBreve"
+  | "tablaProyectos"
+  | "disponibilidad"
+  | "presupuestoPartidas"
+  | "mesVsMes"
   | "flotaPorProyecto"
   | "proximosServicios"
   | "unidadesNoDisponibles"
   | "siniestros"
+  | "ocSinPagar"
   | "apoyosComprasFinanzas"
   | "checklistsPendientes"
   | "checklistsRealizados"
-  | "gpsSinReporte"
+  | "movimientoSinTurno"
   | "gpsSinMovimiento"
   | "datosAdicionales";
 
 export const SECCION_REPORTE_LABEL: Record<SeccionReporteId, string> = {
   indicadoresDashboard: "Indicadores del dashboard actual",
-  resumen: "Resumen general (SLA, unidades, siniestros y presupuesto)",
-  disponibilidadGasto: "Disponibilidad y gasto vs. presupuesto",
+  resumenBreve: "Resumen breve",
+  tablaProyectos: "Por proyecto (unidades, SLA, gasto por partida y presupuesto)",
+  disponibilidad: "Disponibilidad (SLA del periodo y unidades al corte, con su cuadre)",
+  presupuestoPartidas: "Presupuesto anual vs. ejercido por partida",
+  mesVsMes: "Mes contra mes (meses completos)",
   flotaPorProyecto: "Flota por proyecto",
   proximosServicios: "Próximos servicios",
   unidadesNoDisponibles: "Unidades no disponibles (detalle)",
   siniestros: "Siniestros del periodo y acumulado anual",
+  ocSinPagar: "OC sin pagar por estatus",
   apoyosComprasFinanzas: "Apoyos de compras y finanzas",
   checklistsPendientes: "Checklists pendientes (diarios y semanales)",
   checklistsRealizados: "Checklists realizados (diarios y semanales)",
-  gpsSinReporte: "Unidades sin reporte de GPS",
-  gpsSinMovimiento: "Unidades sin movimiento GPS",
+  movimientoSinTurno: "Movimiento sin turno (alerta)",
+  gpsSinMovimiento: "Unidades sin movimiento GPS (incluye sin reporte)",
   datosAdicionales: "Datos adicionales",
 };
 
 export const ORDEN_SECCIONES_DEFAULT: SeccionReporteId[] = [
   "indicadoresDashboard",
-  "resumen",
-  "disponibilidadGasto",
+  "resumenBreve",
+  "tablaProyectos",
+  "disponibilidad",
+  "presupuestoPartidas",
+  "mesVsMes",
   "flotaPorProyecto",
   "proximosServicios",
   "unidadesNoDisponibles",
   "siniestros",
+  "ocSinPagar",
   "apoyosComprasFinanzas",
   "checklistsPendientes",
   "checklistsRealizados",
-  "gpsSinReporte",
+  "movimientoSinTurno",
   "gpsSinMovimiento",
   "datosAdicionales",
 ];

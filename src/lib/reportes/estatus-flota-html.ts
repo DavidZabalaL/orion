@@ -372,6 +372,13 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
   const pctDisp = totalDisp > 0 ? Math.round((datos.unidadesDisponibles / totalDisp) * 1000) / 10 : 0;
 
   const secciones: Record<SeccionReporteId, () => string> = {
+    // Contrato dic-2026: secciones nuevas, las pintan los agentes C1 (correo) y C2 (página y PDF).
+    resumenBreve: () => "",
+    tablaProyectos: () => "",
+    mesVsMes: () => "",
+    ocSinPagar: () => "",
+    movimientoSinTurno: () => "",
+
     indicadoresDashboard: () => {
       const kpisEfectivos = (indicadoresDashboard ?? []).filter(
         (ind) => !ind.title.toLowerCase().includes("presupuesto")
@@ -383,7 +390,7 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
         : "";
     },
 
-    resumen: () => {
+    disponibilidad: () => {
       const tarjetasResumen: string[] = [];
       if (!cubiertoPorDashboard(indicadoresDashboard, "sla"))
         tarjetasResumen.push(
@@ -456,7 +463,7 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
         .join("");
     },
 
-    disponibilidadGasto: () =>
+    presupuestoPartidas: () =>
       filaTarjetas([
         tarjeta(
           "Disponibilidad al corte",
@@ -494,8 +501,6 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
     checklistsRealizados: () =>
       tablaUnidades("CHECKLISTS DIARIOS REALIZADOS EN EL PERIODO", datos.checklistsRealizados.diarios, "CHECKLISTS", "Ninguna unidad registró checklist diario en el periodo.") +
       tablaUnidades("CHECKLISTS SEMANALES REALIZADOS EN EL PERIODO", datos.checklistsRealizados.semanales, "CHECKLISTS", "Ninguna unidad registró checklist semanal en el periodo."),
-
-    gpsSinReporte: () => tablaUnidades("UNIDADES SIN REPORTE DE GPS EN EL PERIODO", datos.gpsSinReporte, "ÚLTIMO REPORTE", "Todas las unidades reportaron GPS en el periodo."),
 
     gpsSinMovimiento: () => tablaUnidades("UNIDADES SIN MOVIMIENTO GPS (MENOS DE 1 KM)", datos.gpsSinMovimiento, "RECORRIDO", "Todas las unidades que reportaron GPS se movieron."),
 

@@ -567,6 +567,13 @@ function PaginaEstatus({
   // fijo en el código. Cada uno puede devolver `null` (ej. sin datos
   // adicionales elegidos) sin dejar un hueco visible.
   const seccionesDisponibles: Record<SeccionReporteId, () => React.ReactNode> = {
+    // Contrato dic-2026: secciones nuevas, las pintan los agentes C1 (correo) y C2 (página y PDF).
+    resumenBreve: () => null,
+    tablaProyectos: () => null,
+    mesVsMes: () => null,
+    ocSinPagar: () => null,
+    movimientoSinTurno: () => null,
+
     indicadoresDashboard: () => {
       const kpisEfectivos = (indicadoresDashboard ?? []).filter(
         (ind) => !ind.title.toLowerCase().includes("presupuesto")
@@ -585,7 +592,7 @@ function PaginaEstatus({
       );
     },
 
-    resumen: () => {
+    disponibilidad: () => {
       const tarjetasResumen: ReactNode[] = [];
       if (!cubiertoPorDashboard(indicadoresDashboard, "sla"))
         tarjetasResumen.push(
@@ -668,7 +675,7 @@ function PaginaEstatus({
       ));
     },
 
-    disponibilidadGasto: () => (
+    presupuestoPartidas: () => (
       <View style={styles.fila} wrap={false}>
         <Tarjeta titulo="Disponibilidad al corte">
           <DonaDisponibilidad disponibles={datos.unidadesDisponibles} noDisponibles={datos.unidadesNoDisponibles} />
@@ -722,8 +729,6 @@ function PaginaEstatus({
         <TablaUnidades titulo="CHECKLISTS SEMANALES REALIZADOS EN EL PERIODO" filas={datos.checklistsRealizados.semanales} columnaDetalle="CHECKLISTS" vacio="Ninguna unidad registró checklist semanal en el periodo." />
       </>
     ),
-
-    gpsSinReporte: () => <TablaUnidades titulo="UNIDADES SIN REPORTE DE GPS EN EL PERIODO" filas={datos.gpsSinReporte} columnaDetalle="ÚLTIMO REPORTE" vacio="Todas las unidades reportaron GPS en el periodo." />,
 
     gpsSinMovimiento: () => <TablaUnidades titulo="UNIDADES SIN MOVIMIENTO GPS (MENOS DE 1 KM)" filas={datos.gpsSinMovimiento} columnaDetalle="RECORRIDO" vacio="Todas las unidades que reportaron GPS se movieron." />,
 
