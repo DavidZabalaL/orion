@@ -21,10 +21,10 @@ const inputStyle: React.CSSProperties = {
 };
 
 function BarraProgreso({ valor, total }: { valor: number; total: number }) {
-  const pct = total > 0 ? Math.min(100, (valor / total) * 100) : 0;
+  const pct = total > 0 ? (valor / total) * 100 : 0;
   return (
     <div className="h-1.5 rounded-full" style={{ background: "var(--chip)" }}>
-      <div className="h-1.5 rounded-full" style={{ width: `${pct}%`, background: pct > 90 ? "var(--color-status-escena)" : "var(--color-primary)" }} />
+      <div className="h-1.5 rounded-full" style={{ width: `${Math.min(100, pct)}%`, background: pct > 100 ? "var(--color-status-escena)" : "var(--color-status-cerrado)" }} />
     </div>
   );
 }
@@ -70,7 +70,7 @@ function FilaMes({ proyectoId, anio, mes, asignado, gasto }: { proyectoId: strin
           </p>
         )}
       </td>
-      <td className="px-4 py-2.5" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)", color: pct > 90 ? "var(--color-status-escena)" : "var(--field-text)" }}>
+      <td className="px-4 py-2.5" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)", color: asignado > 0 ? (pct > 100 ? "var(--color-status-escena)" : "var(--color-status-cerrado)") : "var(--field-text)" }}>
         {fmtMoney(gasto)}
       </td>
       <td className="px-4 py-2.5 w-32">

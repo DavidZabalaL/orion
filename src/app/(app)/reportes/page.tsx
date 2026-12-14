@@ -149,7 +149,7 @@ export default async function ReportesPage() {
             </div>
             {proyectos.map((p, i) => {
               const resumen = resumenesPresupuesto[i];
-              const pct = resumen.presupuestoAprobadoAnual > 0 ? Math.min(100, (resumen.gastoAnual / resumen.presupuestoAprobadoAnual) * 100) : 0;
+              const pct = resumen.presupuestoAprobadoAnual > 0 ? (resumen.gastoAnual / resumen.presupuestoAprobadoAnual) * 100 : 0;
               return (
                 <div key={p.nombre}>
                   <div className="flex items-center justify-between mb-1">
@@ -157,7 +157,7 @@ export default async function ReportesPage() {
                     <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)", color: "var(--sidebar-text)" }}>{pct.toFixed(0)}%</span>
                   </div>
                   <div className="h-1.5 rounded-full" style={{ background: "var(--chip)" }}>
-                    <div className="h-1.5 rounded-full" style={{ width: `${pct}%`, background: pct > 90 ? "var(--color-status-escena)" : "var(--color-status-cerrado)" }} />
+                    <div className="h-1.5 rounded-full" style={{ width: `${Math.min(100, pct)}%`, background: pct > 100 ? "var(--color-status-escena)" : "var(--color-status-cerrado)" }} />
                   </div>
                 </div>
               );

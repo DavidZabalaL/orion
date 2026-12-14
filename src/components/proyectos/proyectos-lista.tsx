@@ -52,7 +52,7 @@ export function ProyectosLista({ proyectos, anio, labelMes }: { proyectos: Proye
                   <td className="px-4 py-3" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-base)", color: "var(--field-text)" }}>{p.estadoRepublica}</td>
                   <td className="px-4 py-3" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-base)", color: "var(--field-text)" }}>{p.numUnidades}</td>
                   <td className="px-4 py-3" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-base)", color: "var(--field-text)" }}>{fmtMoney(p.presupuestoAprobadoAnual)}</td>
-                  <td className="px-4 py-3" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-base)", color: p.pct > 90 ? "var(--color-status-escena)" : "var(--field-text)" }}>{fmtMoney(p.gastoAnual)} ({p.pct.toFixed(0)}%)</td>
+                  <td className="px-4 py-3" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-base)", color: p.pct > 100 ? "var(--color-status-escena)" : p.pct > 0 ? "var(--color-status-cerrado)" : "var(--field-text)" }}>{fmtMoney(p.gastoAnual)} ({p.pct.toFixed(0)}%)</td>
                   <td className="px-4 py-3" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-base)", color: "var(--field-text)" }}>{fmtMoney(p.gastoMes)}</td>
                   <td className="px-4 py-3">
                     <Badge label={p.estatus === "ACTIVO" ? "Activo" : "Cerrado"} color={p.estatus === "ACTIVO" ? "var(--color-status-cerrado)" : "var(--sidebar-text)"} bg={p.estatus === "ACTIVO" ? "var(--status-cerrado-bg)" : "var(--chip)"} />

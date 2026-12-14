@@ -9,7 +9,7 @@
 //   proyectoReportanteId, con el número económico original anotado en la
 //   descripción para no perder la trazabilidad.
 // - "BRAZO HIDRAULICO"/"B. HIDRAULICO" no es una unidad, es un accesorio de
-//   grúa — se carga igual, sin unidad, atribuido a SYM-004 Corporativo.
+//   grúa — se carga igual, sin unidad, atribuido a SYM-004 Presidencia.
 // - Los códigos de proyecto "SYM-264" y "SYM-294" que trae el archivo no
 //   existen y no hace falta crearlos: las unidades de esas filas (AR-001,
 //   C5-068, CR-003, CR-033) siguen activas hoy, y el resto de la plataforma
@@ -46,8 +46,8 @@ type ResolucionSinUnidad = { notaProyectoCodigo: string; nota: string };
 const SIN_UNIDAD: Record<string, ResolucionSinUnidad> = {
   "CR-023": { notaProyectoCodigo: "SYM-234", nota: "[Unidad CR-023, robada — ya no está en el catálogo] " },
   "G5-011": { notaProyectoCodigo: "SYM-234", nota: "[Unidad G5-011, vendida — ya no está en el catálogo] " },
-  "BRAZO HIDRAULICO": { notaProyectoCodigo: "SYM-004 Corporativo", nota: "[Brazo hidráulico, accesorio sin número económico] " },
-  "B. HIDRAULICO": { notaProyectoCodigo: "SYM-004 Corporativo", nota: "[Brazo hidráulico, accesorio sin número económico] " },
+  "BRAZO HIDRAULICO": { notaProyectoCodigo: "SYM-004 Presidencia", nota: "[Brazo hidráulico, accesorio sin número económico] " },
+  "B. HIDRAULICO": { notaProyectoCodigo: "SYM-004 Presidencia", nota: "[Brazo hidráulico, accesorio sin número económico] " },
 };
 
 // Correcciones de captura del económico.
@@ -64,10 +64,10 @@ async function main() {
   console.log(`Total filas en el archivo: ${rows.length}${DRY_RUN ? " (DRY RUN, no se escribe nada)" : ""}`);
 
   const proyectoMichoacan = await prisma.proyecto.findFirstOrThrow({ where: { nombre: { startsWith: "SYM-234" } } });
-  const proyectoCorporativo = await prisma.proyecto.findFirstOrThrow({ where: { nombre: { startsWith: "SYM-004 Corporativo" } } });
+  const proyectoCorporativo = await prisma.proyecto.findFirstOrThrow({ where: { nombre: { startsWith: "SYM-004 Presidencia" } } });
   const proyectoPorCodigo: Record<string, string> = {
     "SYM-234": proyectoMichoacan.id,
-    "SYM-004 Corporativo": proyectoCorporativo.id,
+    "SYM-004 Presidencia": proyectoCorporativo.id,
   };
 
   // Duplicados ya cargados — mismo económico (tal cual en el archivo, antes

@@ -444,10 +444,10 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
           `${kpi(esc(fmtMoney(datos.gastoAcumuladoAnio)))}
            <div style="font-size:10px; color:${SLATE}; font-weight:600; text-transform:uppercase; letter-spacing:0.02em; margin-top:2px;">Acumulado en lo que va del año</div>
            <div style="background:${SURFACE}; border-radius:4px; height:7px; overflow:hidden; margin-top:8px;">
-             <div style="background:${pctPresupuestoAnual > 90 ? RED : BLUE}; width:${Math.min(100, pctPresupuestoAnual)}%; height:7px;"></div>
+             <div style="background:${pctPresupuestoAnual > 100 ? RED : GREEN}; width:${Math.min(100, pctPresupuestoAnual)}%; height:7px;"></div>
            </div>
            <div style="font-size:11px; color:${SLATE}; margin-top:5px;">
-             <strong style="color:${NAVY};">Presupuestado:</strong> ${esc(fmtMoney(datos.presupuestoAnual))}${datos.presupuestoAnual > 0 ? ` · <span style="font-weight:600; color:${pctPresupuestoAnual > 90 ? RED : NAVY};">${pctPresupuestoAnual}% ejercido</span>` : ""}
+             <strong style="color:${NAVY};">Presupuestado:</strong> ${esc(fmtMoney(datos.presupuestoAnual))}${datos.presupuestoAnual > 0 ? ` · <span style="font-weight:600; color:${pctPresupuestoAnual > 100 ? RED : GREEN};">${pctPresupuestoAnual}% ejercido</span>` : ""}
            </div>`
         )
       );
@@ -462,7 +462,7 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
           "Disponibilidad al corte",
           `<div style="font-size:20px; font-weight:bold; color:${totalDisp > 0 ? GREEN : SLATE};">${totalDisp > 0 ? `${pctDisp}%` : "—"}</div>
            <div style="font-size:11px; color:${SLATE}; margin-top:4px;">
-             <span style="color:${GREEN};">●</span> Disp. (${datos.unidadesDisponibles}) &nbsp; <span style="color:${RED};">●</span> No disp. (${datos.unidadesNoDisponibles})
+             <span style="color:${GREEN};">●</span> Disp. (${datos.unidadesDisponibles}) &nbsp; <span style="color:${SLATE};">●</span> No disp. (${datos.unidadesNoDisponibles})
            </div>
            <div style="font-size:10px; color:${SLATE}; margin-top:4px;">Al corte del ${esc(fmtFechaCorta(datos.hasta))} (${datos.unidadesDisponibles} de ${datos.totalUnidades} unidades)</div>`
         ),
@@ -470,7 +470,7 @@ function bloqueEstatus(datos: EstatusFlota, indicadoresDashboard: IndicadorDashb
           "Gasto del periodo vs. presupuesto",
           `${kpi(esc(fmtMoney(datos.gastoTotal)))}
            <div style="background:${SURFACE}; border-radius:4px; height:7px; overflow:hidden; margin-top:10px;">
-             <div style="background:${pctPresupuesto > 90 ? RED : BLUE}; width:${Math.min(100, pctPresupuesto)}%; height:7px;"></div>
+             <div style="background:${pctPresupuesto > 100 ? RED : GREEN}; width:${Math.min(100, pctPresupuesto)}%; height:7px;"></div>
            </div>
            <div style="font-size:11px; color:${SLATE}; margin-top:4px;">Mes: ${esc(fmtMoney(datos.presupuestoMes.asignado))} · ${pctPresupuesto}%</div>`
         ),

@@ -24,6 +24,8 @@ const NAVY = "#0f1b2d";
 const BLUE = "#2b7fff";
 const GREEN = "#22c55e";
 const RED = "#ef4444";
+// Rojo solo para presupuesto excedido; lo demás (ej. no disponibles) va en gris.
+const GRIS = "#94a3b8";
 const SLATE = "#6b7785";
 const BORDER = "#e8ecef";
 const SURFACE = "#f6f9fc";
@@ -141,7 +143,7 @@ function DonaDisponibilidad({ disponibles, noDisponibles }: { disponibles: numbe
     <View style={styles.donaFila}>
       <View style={{ width: size, height: size, position: "relative" }}>
         <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-          <Circle cx={centro} cy={centro} r={radio} stroke={total > 0 ? RED : BORDER} strokeWidth={grosor} fill="none" />
+          <Circle cx={centro} cy={centro} r={radio} stroke={total > 0 ? GRIS : BORDER} strokeWidth={grosor} fill="none" />
           {total > 0 && (
             <Circle
               cx={centro}
@@ -165,7 +167,7 @@ function DonaDisponibilidad({ disponibles, noDisponibles }: { disponibles: numbe
           <Text style={styles.leyendaTexto}>Disp. ({disponibles})</Text>
         </View>
         <View style={styles.leyendaFila}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: RED }} />
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: GRIS }} />
           <Text style={styles.leyendaTexto}>No disp. ({noDisponibles})</Text>
         </View>
       </View>
@@ -650,7 +652,7 @@ function PaginaEstatus({
               style={{
                 width: `${Math.min(100, pctPresupuestoAnual)}%`,
                 height: "100%",
-                backgroundColor: pctPresupuestoAnual > 90 ? RED : BLUE,
+                backgroundColor: pctPresupuestoAnual > 100 ? RED : GREEN,
               }}
             />
           </View>
@@ -677,7 +679,7 @@ function PaginaEstatus({
         <Tarjeta titulo="Gasto del periodo vs. presupuesto">
           <Text style={styles.kpiValor}>{fmtMoneyPdf(datos.gastoTotal)}</Text>
           <View style={styles.barraFondo}>
-            <View style={{ width: `${Math.min(100, pctPresupuesto)}%`, height: "100%", backgroundColor: pctPresupuesto > 90 ? RED : BLUE }} />
+            <View style={{ width: `${Math.min(100, pctPresupuesto)}%`, height: "100%", backgroundColor: pctPresupuesto > 100 ? RED : GREEN }} />
           </View>
           <Text style={styles.kpiCaption}>Mes: {fmtMoneyPdf(datos.presupuestoMes.asignado)} · {pctPresupuesto}%</Text>
         </Tarjeta>
