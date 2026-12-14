@@ -3,7 +3,7 @@
 // Vercel (src/app/api/cron/reportes-programados/route.ts) como el botón
 // "Ejecutar ahora" del generador — una sola implementación, sin duplicar
 // lógica entre el disparo automático y el manual.
-import { Prisma } from "@/generated/prisma/client";
+import { Prisma, type ReporteProgramado } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { proyectosPermitidosParaModuloDeUsuario } from "@/lib/proyectos-usuario";
 import { resolverFilasReporte } from "@/lib/bi/ejecutar-reporte";
@@ -12,19 +12,63 @@ import { generarPdfReporte } from "@/lib/bi/pdf/reporte-tabla-pdf";
 import { enviarReporteBI, enviarReporteEstatusFlotaHtml } from "@/lib/email";
 import { registrarAccesoReporteBI } from "@/lib/bi/auditoria";
 import { calcularEstatusFlotaReporte } from "@/lib/reportes/estatus-flota";
-import { generarEstatusFlotaHtml } from "@/lib/reportes/estatus-flota-html";
+import { generarEstatusFlotaHtml, ligaReporteEnLinea } from "@/lib/reportes/estatus-flota-html";
+import { crearReporteGenerado, type ConfigReporteGenerado } from "@/lib/reportes/reporte-generado";
 import { calcularVistasDashboardReporte, adjuntosGraficas } from "@/lib/reportes/vista-dashboard-reporte";
 import type { CampoExtraSeleccionado } from "@/lib/reportes/campos-extra-tipos";
-import { seccionesVisibles } from "@/lib/reportes/estatus-flota-secciones";
-import { inicioDeHoyMx } from "@/lib/timezone";
+import { sanearOrdenSecciones, sanearSeccionesOcultas, seccionesVisibles } from "@/lib/reportes/estatus-flota-secciones";
+import { ventanaEnvio } from "@/lib/bi/ventana-reporte";
 import { obtenerDataset, obtenerCampo, type FiltroGuardable } from "@/lib/bi/metadata";
 import { ejecutarTablaFilas } from "@/lib/bi/motor-consultas";
 
 const TIPO_ESTATUS_FLOTA = "estatus_flota";
 const TIPO_BI_TABLA = "bi_tabla";
-const DIA_MS = 24 * 60 * 60 * 1000;
 
 export type ResultadoEjecucionReporte = { ok: boolean; estatus: "ok" | "error" | "sin_destinatarios"; error?: string };
+
+type FiltrosEstatusFlota = {
+  proyectoIds?: string[] | null;
+  camposExtra?: CampoExtraSeleccionado[];
+  ordenSecciones?: unknown;
+  seccionesOcultas?: unknown;
+  incluirGeneral?: boolean;
+  incluirHoy?: boolean;
+  vistaDashboardId?: string | null;
+  vistaDashboardIds?: string[] | null;
+} | null;
+
+/**
+ * Reporte de Estatus de flota de un envío hecho en `envio`, más la config de
+ * su foto (/r/[token]). Lo usan el envío real y la reconstrucción de
+ * históricos (prisma/scripts/reconstruir-reportes-generados.ts), así una foto
+ * reconstruida cubre lo mismo que el correo. Sin sesión en el cron, el
+ * "general" es el alcance de quien configuró el envío; la selección de
+ * proyectos es la que guardó en el Dashboard (filtrosJson), acotada a ese alcance.
+ */
+export async function calcularEnvioEstatusFlota(reporte: Pick<ReporteProgramado, "nombre" | "creadoPorId" | "periodoDias" | "filtrosJson">, envio: Date) {
+  const filtros = reporte.filtrosJson as FiltrosEstatusFlota;
+  const permitidosCreador = await proyectosPermitidosParaModuloDeUsuario(reporte.creadoPorId, "M");
+  const elegidos = filtros?.proyectoIds ?? [];
+  const proyectoIds = permitidosCreador === null ? elegidos : elegidos.filter((id) => permitidosCreador.includes(id));
+  const { desde, hasta } = ventanaEnvio(envio, reporte.periodoDias, filtros?.incluirHoy === true);
+  const datos = await calcularEstatusFlotaReporte({
+    proyectoIdsPermitidos: permitidosCreador,
+    proyectoIdsSeleccionados: proyectoIds,
+    desde,
+    hasta,
+    camposExtraSeleccionados: filtros?.camposExtra ?? [],
+  });
+  const incluirGeneral = filtros?.incluirGeneral ?? true;
+  const config: ConfigReporteGenerado = {
+    nombre: reporte.nombre,
+    ordenSecciones: sanearOrdenSecciones(filtros?.ordenSecciones),
+    seccionesOcultas: sanearSeccionesOcultas(filtros?.seccionesOcultas),
+    incluirGeneral,
+    // El agente de IA no ve más que el reporte: sin bloque general, solo los proyectos desglosados.
+    alcanceProyectoIds: incluirGeneral ? permitidosCreador : proyectoIds,
+  };
+  return { datos, config, filtros, permitidosCreador, proyectoIds };
+}
 
 export async function ejecutarReporteProgramado(reporteId: string): Promise<ResultadoEjecucionReporte> {
   const reporte = await prisma.reporteProgramado.findUnique({ where: { id: reporteId } });
@@ -40,47 +84,26 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
     let proyectoIds: string[] | null;
     let totalRegistros: number;
     let envio: { enviado: boolean; error?: string };
+    let avisoFoto = "";
 
     if (reporte.tipo === TIPO_ESTATUS_FLOTA) {
       // Reporte de estatus de flota (ver src/lib/reportes/estatus-flota.ts):
-      // el "general" es siempre la flota completa sin restricción (no hay
-      // sesión en el cron, así que no se deriva de los permisos de
-      // creadoPorId); la selección de proyectos la elige quien configuró el
-      // envío en el Dashboard (filtrosJson). Cubre periodoDias completos
-      // ANTERIORES a hoy (configurable en el modal, ej. últimos 7/30/90 días)
-      // — el envío automático es "lo que pasó en el periodo ya cerrado", no
-      // un parcial de hoy que aún puede cambiar; el selector manual de
-      // fechas (calcularReporteConAlcance, sí incluye el día seleccionado
-      // completo) es un caso distinto y no cambia. Va en el cuerpo del
-      // correo (HTML), sin PDF adjunto — ver src/lib/reportes/estatus-flota-html.ts.
-      const filtros = reporte.filtrosJson as {
-        proyectoIds?: string[] | null;
-        camposExtra?: CampoExtraSeleccionado[];
-        ordenSecciones?: unknown;
-        seccionesOcultas?: unknown;
-        incluirGeneral?: boolean;
-        incluirHoy?: boolean;
-        vistaDashboardId?: string | null;
-        vistaDashboardIds?: string[] | null;
-      } | null;
-      const permitidosCreador = await proyectosPermitidosParaModuloDeUsuario(reporte.creadoPorId, "M");
-      const elegidos = filtros?.proyectoIds ?? [];
-      proyectoIds = permitidosCreador === null ? elegidos : elegidos.filter((id) => permitidosCreador.includes(id));
-      // incluirHoy: los mismos N días, pero el último es hoy hasta el momento del envío (datos de hoy parciales).
+      // cubre periodoDias completos ANTERIORES a hoy, o hasta el momento del
+      // envío con incluirHoy (ver src/lib/bi/ventana-reporte.ts). El correo
+      // es corto (resumen, tabla por proyecto y liga a la foto en /r/[token]),
+      // sin PDF adjunto — ver src/lib/reportes/estatus-flota-html.ts.
+      const { datos, config, filtros, permitidosCreador, proyectoIds: seleccion } = await calcularEnvioEstatusFlota(reporte, new Date());
+      proyectoIds = seleccion;
       const incluirHoy = filtros?.incluirHoy === true;
-      const hasta = incluirHoy ? new Date() : new Date(inicioDeHoyMx().getTime() - 1); // sin incluirHoy: 23:59:59.999 MX de ayer
-      const desde = incluirHoy
-        ? new Date(inicioDeHoyMx().getTime() - (reporte.periodoDias - 1) * DIA_MS)
-        : new Date(hasta.getTime() - reporte.periodoDias * DIA_MS + 1);
-      const datos = await calcularEstatusFlotaReporte({
-        proyectoIdsPermitidos: permitidosCreador,
-        proyectoIdsSeleccionados: proyectoIds,
-        desde,
-        hasta,
-        camposExtraSeleccionados: filtros?.camposExtra ?? [],
-      });
-      // Sin indicadoresDashboard: no hay sesión de navegador en el cron. Las
-      // vistas de dashboard elegidas sí se recalculan aquí, con el alcance de
+      // Si la foto no se guarda, el correo sale igual (sin liga, con aviso) y el error queda en la ejecución.
+      let liga: string | null = null;
+      try {
+        const { token } = await crearReporteGenerado({ datos, config, reporteProgramadoId: reporte.id, creadoPorId: null });
+        liga = ligaReporteEnLinea(token);
+      } catch (e) {
+        avisoFoto = ` Sin liga al reporte en línea: no se guardó la foto (${e instanceof Error ? e.message : String(e)}).`;
+      }
+      // Las vistas de dashboard elegidas se recalculan aquí, con el alcance de
       // proyectos de quien configuró el envío (igual que un reporte bi_tabla).
       const vistaDashboardIds = Array.isArray(filtros?.vistaDashboardIds)
         ? (filtros.vistaDashboardIds as string[])
@@ -90,9 +113,9 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
       const vistasDashboard = vistaDashboardIds.length > 0
         ? await calcularVistasDashboardReporte(vistaDashboardIds, permitidosCreador)
         : [];
-      const html = generarEstatusFlotaHtml(datos, undefined, seccionesVisibles(filtros?.ordenSecciones, filtros?.seccionesOcultas), filtros?.incluirGeneral ?? true, vistasDashboard);
+      const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard);
       totalRegistros = datos.general.totalUnidades;
-      const corte = hasta.toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+      const corte = datos.hasta.toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
       envio = await enviarReporteEstatusFlotaHtml({
         destinatarios,
         html,
@@ -146,11 +169,12 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
     }
 
     if (!envio.enviado) {
-      await registrarEjecucion(reporteId, "error", envio.error ?? "No se pudo enviar el correo.", destinatarios.length);
+      await registrarEjecucion(reporteId, "error", (envio.error ?? "No se pudo enviar el correo.") + avisoFoto, destinatarios.length);
       return { ok: false, estatus: "error", error: envio.error };
     }
 
-    await registrarEjecucion(reporteId, "ok", `${totalRegistros} registro(s) enviados a ${destinatarios.length} destinatario(s).`, destinatarios.length);
+    // El correo sí salió: sin foto se anota el aviso, pero no cuenta como envío fallido.
+    await registrarEjecucion(reporteId, "ok", `${totalRegistros} registro(s) enviados a ${destinatarios.length} destinatario(s).${avisoFoto}`, destinatarios.length);
     await registrarAccesoReporteBI({
       userId: reporte.creadoPorId,
       tipoRecurso: "reporte_programado",

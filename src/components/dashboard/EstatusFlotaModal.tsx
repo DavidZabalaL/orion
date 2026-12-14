@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { X, FileDown, Mail, Loader2, CheckCircle2, Plus, ChevronUp, ChevronDown, AlertTriangle } from "lucide-react";
+import { X, ExternalLink, Mail, Loader2, CheckCircle2, Plus, ChevronUp, ChevronDown, AlertTriangle, RefreshCw } from "lucide-react";
 import {
-  obtenerDatosEstatusFlota,
+  generarEstatusFlotaEnLinea,
   enviarEstatusFlotaAhora,
   guardarProgramacionEstatusFlota,
+  generarEnlaceNuevoReporte,
   type ConfigEstatusFlotaProgramado,
 } from "@/app/(app)/dashboards/actions";
 import { BI_DATASETS } from "@/lib/bi/metadata";
@@ -20,8 +21,6 @@ import {
 import { SECCION_REPORTE_LABEL, ORDEN_SECCIONES_DEFAULT, type SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
 import { ReglasColorEditor } from "@/components/bi/reglas-color-editor";
 import type { ReglaColorColumna } from "@/lib/bi/reglas-color";
-import { useExportRegistry } from "./ExportRegistryContext";
-import type { IndicadorDashboard } from "./EstatusFlotaDocument";
 
 type ProyectoDisponible = { id: string; nombre: string };
 
@@ -29,39 +28,6 @@ function hoyISO(offsetDias = 0): string {
   const d = new Date();
   d.setDate(d.getDate() + offsetDias);
   return d.toISOString().slice(0, 10);
-}
-
-/**
- * `obtenerDatosEstatusFlota` viaja por JSON (server action), así que aquí
- * `desde`/`hasta`/`proximosServicios[].fecha` llegan como strings ISO aunque
- * el tipo diga `Date` — hay que reconstruirlos antes de pasarlos al PDF
- * (EstatusFlotaDocument llama `.toLocaleDateString()` sobre esos campos).
- */
-function rehidratarFechasAlcance<T extends {
-  desde: Date;
-  hasta: Date;
-  proximosServicios: { fecha: Date }[];
-  siniestrosDetalle?: { fecha: Date }[];
-  indisponibilidadDetalle?: { fechaIngresoTaller?: Date | null; fechaEstimadaSalida?: Date | null }[];
-  apoyosCompras?: { fecha: Date; fechaPago?: Date | null }[];
-  apoyosFinanzas?: { fecha: Date; fechaPago?: Date | null }[];
-  apoyosOtros?: { fecha: Date; fechaPago?: Date | null }[];
-}>(alcance: T): T {
-  return {
-    ...alcance,
-    desde: new Date(alcance.desde),
-    hasta: new Date(alcance.hasta),
-    proximosServicios: (alcance.proximosServicios ?? []).map((s) => ({ ...s, fecha: new Date(s.fecha) })),
-    siniestrosDetalle: (alcance.siniestrosDetalle ?? []).map((s) => ({ ...s, fecha: new Date(s.fecha) })),
-    indisponibilidadDetalle: (alcance.indisponibilidadDetalle ?? []).map((u) => ({
-      ...u,
-      fechaIngresoTaller: u.fechaIngresoTaller ? new Date(u.fechaIngresoTaller) : null,
-      fechaEstimadaSalida: u.fechaEstimadaSalida ? new Date(u.fechaEstimadaSalida) : null,
-    })),
-    apoyosCompras: (alcance.apoyosCompras ?? []).map((a) => ({ ...a, fecha: new Date(a.fecha), fechaPago: a.fechaPago ? new Date(a.fechaPago) : null })),
-    apoyosFinanzas: (alcance.apoyosFinanzas ?? []).map((a) => ({ ...a, fecha: new Date(a.fecha), fechaPago: a.fechaPago ? new Date(a.fechaPago) : null })),
-    apoyosOtros: (alcance.apoyosOtros ?? []).map((a) => ({ ...a, fecha: new Date(a.fecha), fechaPago: a.fechaPago ? new Date(a.fechaPago) : null })),
-  };
 }
 
 const DIAS_SEMANA = [
@@ -160,22 +126,11 @@ export function EstatusFlotaModal({
     incluirHoy: editando?.incluirHoy ?? false,
   });
   const [guardando, setGuardando] = useState(false);
+  const [cambiandoEnlace, setCambiandoEnlace] = useState(false);
 
-  const [descargando, setDescargando] = useState(false);
+  const [generando, setGenerando] = useState(false);
   const [enviando, setEnviando] = useState(false);
-  const [mensaje, setMensaje] = useState<{ tipo: "ok" | "error"; texto: string } | null>(null);
-
-  // Los KPIs tal cual están en "Mis dashboards" en este momento (mismo
-  // registro que usaba la extinta "Exportar PDF") — se agregan al reporte
-  // para que nunca diga un número distinto al que la persona ve en pantalla.
-  // Vacío si el tab activo es "Explorador libre" en vez de "Mis dashboards".
-  const { items } = useExportRegistry();
-  const indicadoresVistaAbierta: IndicadorDashboard[] = items
-    .filter((i) => i.type === "kpi" && i.value !== undefined && !i.title.toLowerCase().includes("presupuesto"))
-    .map((i) => ({ title: i.title, value: String(i.value) }));
-  // Con una o más vistas elegidas, sus KPIs ya van completos en el reporte — no se
-  // repiten los de la vista que esté abierta en pantalla.
-  const indicadoresDashboard: IndicadorDashboard[] = vistaDashboardIds.length > 0 ? [] : indicadoresVistaAbierta;
+  const [mensaje, setMensaje] = useState<{ tipo: "ok" | "error"; texto: string; liga?: string } | null>(null);
 
   function alternarDashboard(id: string) {
     setVistaDashboardIds((prev) => (prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id]));
@@ -234,58 +189,43 @@ export function EstatusFlotaModal({
 
   const todosSeleccionados = proyectosDisponibles.length > 0 && seleccionados.length === proyectosDisponibles.length;
 
-  async function descargar() {
-    if (!incluirGeneral && seleccionados.length === 0 && vistaDashboardIds.length === 0) {
-      setMensaje({ tipo: "error", texto: "Elige al menos un dashboard, un proyecto o incluye el resumen general." });
+  /** Guarda la foto del reporte y la abre en /r/[token], donde también se descarga el PDF. */
+  async function generar() {
+    // Los dashboards elegidos solo van en el correo: la página no los muestra.
+    if (!incluirGeneral && seleccionados.length === 0) {
+      setMensaje({ tipo: "error", texto: "Incluye el resumen general o elige al menos un proyecto." });
       return;
     }
-    setDescargando(true);
+    // La pestaña se abre en el clic: abierta después del await, el navegador la bloquea como ventana emergente.
+    const pestana = window.open("", "_blank");
+    if (pestana?.document.body) pestana.document.body.textContent = "Generando el reporte…";
+    setGenerando(true);
     setMensaje(null);
     try {
-      const res = await obtenerDatosEstatusFlota({
+      const res = await generarEstatusFlotaEnLinea({
         proyectoIds: seleccionados,
         desde,
         hasta,
         camposExtra,
-        vistaDashboardIds,
-        vistaDashboardId: vistaDashboardIds[0] ?? null,
+        ordenSecciones,
+        seccionesOcultas,
+        incluirGeneral,
+        nombre: programacion.nombre,
       });
       if (!res.ok) {
+        pestana?.close();
         setMensaje({ tipo: "error", texto: res.error });
         return;
       }
-      const [{ pdf }, { EstatusFlotaDocument }] = await Promise.all([
-        import("@react-pdf/renderer"),
-        import("./EstatusFlotaDocument"),
-      ]);
-      const datos = {
-        ...res.datos,
-        desde: new Date(res.datos.desde),
-        hasta: new Date(res.datos.hasta),
-        porProyecto: res.datos.porProyecto.map(rehidratarFechasAlcance),
-        general: rehidratarFechasAlcance(res.datos.general),
-      };
-      const blob = await pdf(
-        <EstatusFlotaDocument
-          datos={datos}
-          indicadoresDashboard={indicadoresDashboard}
-          ordenSecciones={ordenSecciones.filter((id) => !seccionesOcultas.includes(id))}
-          incluirGeneral={incluirGeneral}
-          vistasDashboard={res.vistasDashboard}
-          vistaDashboard={res.vistaDashboard}
-        />
-      ).toBlob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `estatus-flota-${hasta}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const liga = `/r/${res.token}`;
+      if (pestana) pestana.location.href = liga;
+      setMensaje({ tipo: "ok", texto: "Reporte generado.", liga });
     } catch (err) {
       console.error(err);
-      setMensaje({ tipo: "error", texto: "No se pudo generar el PDF. Intenta de nuevo." });
+      pestana?.close();
+      setMensaje({ tipo: "error", texto: "No se pudo generar el reporte. Intenta de nuevo." });
     } finally {
-      setDescargando(false);
+      setGenerando(false);
     }
   }
 
@@ -307,15 +247,31 @@ export function EstatusFlotaModal({
       hasta,
       destinatarios: listaDestinatarios,
       camposExtra,
-      indicadoresDashboard,
       ordenSecciones,
       seccionesOcultas,
       incluirGeneral,
+      nombre: programacion.nombre,
+      reporteProgramadoId: programacion.id,
       vistaDashboardIds,
       vistaDashboardId: vistaDashboardIds[0] ?? null,
     });
     setEnviando(false);
-    setMensaje(res.ok ? { tipo: "ok", texto: "Correo enviado." } : { tipo: "error", texto: res.error ?? "No se pudo enviar." });
+    setMensaje(res.ok ? { tipo: "ok", texto: res.aviso ?? "Correo enviado." } : { tipo: "error", texto: res.error });
+  }
+
+  /** Invalida las ligas ya enviadas de esta programación (todas sus fotos reciben token nuevo). */
+  async function generarEnlaceNuevo() {
+    if (!programacion.id) return;
+    if (!confirm("¿Generar un enlace nuevo? Las ligas ya enviadas de este reporte dejarán de abrir; los históricos seguirán disponibles desde la liga del siguiente envío.")) return;
+    setCambiandoEnlace(true);
+    setMensaje(null);
+    const res = await generarEnlaceNuevoReporte(programacion.id);
+    setCambiandoEnlace(false);
+    setMensaje(
+      res.ok
+        ? { tipo: "ok", texto: res.total === 0 ? "Este reporte todavía no tiene ligas enviadas." : `Listo: ${res.total} liga(s) reemplazada(s); las anteriores ya no abren el reporte.` }
+        : { tipo: "error", texto: res.error }
+    );
   }
 
   async function guardarProgramacion() {
@@ -348,8 +304,8 @@ export function EstatusFlotaModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="relative w-full max-w-lg max-h-[85vh] flex flex-col rounded-2xl shadow-xl" style={{ background: "var(--panel-bg)" }} aria-busy={descargando || enviando}>
-        {(descargando || enviando) && (
+      <div className="relative w-full max-w-lg max-h-[85vh] flex flex-col rounded-2xl shadow-xl" style={{ background: "var(--panel-bg)" }} aria-busy={generando || enviando}>
+        {(generando || enviando) && (
           <div
             role="status"
             aria-live="polite"
@@ -358,10 +314,10 @@ export function EstatusFlotaModal({
           >
             <Loader2 className="w-9 h-9 animate-spin" style={{ color: "var(--color-primary)" }} />
             <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-base)", fontWeight: 600, color: "var(--sidebar-text-active)" }}>
-              {descargando ? "Generando el PDF…" : "Enviando el correo…"}
+              {generando ? "Generando el reporte…" : "Enviando el correo…"}
             </p>
             <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text)" }}>
-              Calculando datos{vistaDashboardIds.length > 0 ? " y dibujando las gráficas de los dashboards" : ""}. Puede tardar unos segundos; no cierres esta ventana.
+              Calculando datos{enviando && vistaDashboardIds.length > 0 ? " y dibujando las gráficas de los dashboards" : ""}. Puede tardar unos segundos; no cierres esta ventana.
             </p>
           </div>
         )}
@@ -458,9 +414,7 @@ export function EstatusFlotaModal({
               </div>
             )}
             <p className="mt-1.5" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text)" }}>
-              {vistaDashboardIds.length === 0
-                ? "Ninguno seleccionado — se incluirán solo los indicadores de la vista actualmente abierta."
-                : "Agrega al PDF y al correo las páginas completas con indicadores, tablas y gráficas de cada dashboard seleccionado."}
+              Solo van en el correo: las páginas completas con indicadores, tablas y gráficas de cada dashboard seleccionado.
             </p>
           </div>
 
@@ -653,7 +607,7 @@ export function EstatusFlotaModal({
               ))}
             </div>
             <p className="mt-1.5" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text)" }}>
-              Así se acomodan las secciones en el PDF, tanto al descargarlo como al enviarlo (ahora o automático). Las desmarcadas no aparecen; para checklists elige pendientes, realizados o ambos.
+              Así se acomodan las secciones en el reporte en línea y su PDF. Las desmarcadas no aparecen; para checklists elige pendientes, realizados o ambos. El correo solo lleva el resumen breve y la tabla por proyecto (si están marcados) y la liga al reporte completo.
             </p>
           </div>
 
@@ -695,13 +649,13 @@ export function EstatusFlotaModal({
               </div>
 
               <button
-                onClick={descargar}
-                disabled={descargando}
+                onClick={generar}
+                disabled={generando}
                 className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg disabled:opacity-50"
                 style={{ background: "var(--chip)", color: "var(--sidebar-text-active)", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
               >
-                {descargando ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-                Descargar PDF
+                {generando ? <Loader2 className="w-4 h-4 animate-spin" /> : <ExternalLink className="w-4 h-4" />}
+                Generar reporte
               </button>
 
               <div>
@@ -722,7 +676,7 @@ export function EstatusFlotaModal({
           ) : (
             <>
               <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text)" }}>
-                Se guarda todo lo de arriba (resumen general, dashboards, proyectos, datos adicionales y secciones) junto con esta programación. Cada envío cubre el periodo elegido, cerrado al día anterior.
+                Se guarda todo lo de arriba (resumen general, dashboards, proyectos, datos adicionales y secciones) junto con esta programación. Cada envío cubre el periodo elegido, cerrado al día anterior, y trae la liga a su reporte en línea, con los envíos anteriores como históricos.
               </p>
               <div>
                 <label style={labelStyle}>Nombre</label>
@@ -822,6 +776,19 @@ export function EstatusFlotaModal({
                   {guardando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                   {programacion.id ? "Guardar cambios" : "Programar reporte"}
                 </button>
+                {programacion.id && (
+                  <button
+                    type="button"
+                    onClick={generarEnlaceNuevo}
+                    disabled={cambiandoEnlace}
+                    title="Las ligas ya enviadas de este reporte dejan de abrir (por si alguna se reenvió fuera de la organización)"
+                    className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg disabled:opacity-50 w-fit"
+                    style={{ background: "var(--chip)", color: "var(--sidebar-text-active)", fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600 }}
+                  >
+                    {cambiandoEnlace ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                    Generar enlace nuevo
+                  </button>
+                )}
                 <Link href="/reportes/programados" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--color-primary)" }}>
                   Ver reportes programados →
                 </Link>
@@ -839,6 +806,14 @@ export function EstatusFlotaModal({
               }}
             >
               {mensaje.texto}
+              {mensaje.liga && (
+                <>
+                  {" "}
+                  <a href={mensaje.liga} target="_blank" rel="noopener" style={{ color: "var(--color-primary)", fontWeight: 600 }}>
+                    Abrir reporte
+                  </a>
+                </>
+              )}
             </p>
           )}
         </div>
