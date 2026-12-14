@@ -37,7 +37,8 @@ for (const [datasetId, campos] of Object.entries(CAMPOS_BI_PERMITIDOS)) {
   for (const id of campos) {
     const campo = obtenerCampo(dataset, id);
     assert.ok(campo, `${datasetId}.${id} ya no existe en metadata.ts`);
-    assert.doesNotMatch(`${campo.id} ${campo.label}`, /resguard|operador|correo|tel[eé]fono|licencia|firma|foto|documento|descripci[oó]n|propietario/i, `${datasetId}.${id}`);
+    // «cambio/cambiar de operador» nombra la regla del diario, no a una persona.
+    assert.doesNotMatch(`${campo.id} ${campo.label}`, /resguard|(?<!cambi(?:o|ar) de )operador|correo|tel[eé]fono|licencia|firma|foto|documento|descripci[oó]n|propietario/i, `${datasetId}.${id}`);
   }
 }
 for (const fuera of ["operadores", "documentos_operador", "gps_posiciones"]) assert.ok(!(fuera in CAMPOS_BI_PERMITIDOS), fuera);
