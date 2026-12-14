@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { formatearValorBI, formatearCeldaBI } from "@/lib/bi/formato-valor";
 import type { VistaDashboardReporte, WidgetReporte } from "@/lib/reportes/vista-dashboard-reporte";
-import { Document, Page, Text, View, StyleSheet, Svg, Circle, Image } from "@react-pdf/renderer";
+import { Document, Page, Text, View, StyleSheet, Image } from "@react-pdf/renderer";
 import { CATEGORIA_GASTO_LABEL } from "@/lib/categorias-gasto";
 import {
   LABEL_MOTIVO,
@@ -11,11 +11,12 @@ import {
 } from "@/lib/reportes/estatus-flota-labels";
 import { TIPO_VEHICULO_LABEL } from "@/lib/estatus";
 import { KABAT_LOGO_DATA_URI } from "@/components/dashboard/kabat-logo-base64";
-import type { EstatusFlota, EstatusFlotaReporte, FlotaProyecto, ApoyoReporteItem, UnidadReporteItem } from "@/lib/reportes/estatus-flota";
-import type { TipoVehiculo, CategoriaGasto } from "@/generated/prisma/enums";
+import type { EstatusFlota, EstatusFlotaReporte, FlotaProyecto, ApoyoReporteItem, UnidadReporteItem, FilaProyectoReporte, MesVsMesReporte, OcSinPagarReporte } from "@/lib/reportes/estatus-flota";
+import type { TipoVehiculo, MotivoIndisponibilidad } from "@/generated/prisma/enums";
 import { ORDEN_SECCIONES_DEFAULT, type SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
 import { AGRUPACION_TEMPORAL_LABEL } from "@/lib/reportes/campos-extra-tipos";
 import { colorParaValor, promedioDe, type ReglaColorColumna } from "@/lib/bi/reglas-color";
+import { cambioMes, columnasGasto, estadoPresupuesto, fmtCambioMes, fmtMxnCompacto, fmtPct, fmtValorMes, totalFilasProyecto, type ColumnasGasto } from "@/components/reportes/en-linea/reglas-reporte";
 
 // Paleta Grupo Kabat — mismo azul/marino que el resto de la plataforma
 // (var(--color-primary) / sidebar oscuro), reproducida en hex fijo porque
@@ -26,6 +27,9 @@ const GREEN = "#22c55e";
 const RED = "#ef4444";
 // Rojo solo para presupuesto excedido; lo demás (ej. no disponibles) va en gris.
 const GRIS = "#94a3b8";
+// Texto verde (dentro de presupuesto, mejora mes contra mes) y ámbar (alertas): más oscuros que los de las barras para leerse sobre blanco.
+const VERDE_TEXTO = "#15803d";
+const AMBAR = "#b45309";
 const SLATE = "#6b7785";
 const BORDER = "#e8ecef";
 const SURFACE = "#f6f9fc";
@@ -59,11 +63,7 @@ const styles = StyleSheet.create({
   kpiValor: { fontSize: 22, fontWeight: "bold", color: NAVY },
   kpiCaption: { fontSize: 8.5, color: SLATE, marginTop: 4 },
 
-  barraFondo: { height: 7, backgroundColor: SURFACE, borderRadius: 4, overflow: "hidden", marginTop: 10 },
-
-  donaFila: { flexDirection: "row", alignItems: "center", gap: 12 },
-  leyendaFila: { flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 5 },
-  leyendaTexto: { fontSize: 8.5, color: NAVY },
+  barraFondo: { height: 7, backgroundColor: SURFACE, borderRadius: 4, overflow: "hidden" },
 
   barraLabelFila: { flexDirection: "row", alignItems: "center", marginBottom: 8, gap: 6 },
   barraLabelTexto: { width: 78, fontSize: 8, color: SLATE },
@@ -74,9 +74,10 @@ const styles = StyleSheet.create({
   listaVacio: { fontSize: 8.5, color: SLATE, fontStyle: "italic" },
 
   seccionTitulo: { fontSize: 9, fontWeight: "bold", color: NAVY, letterSpacing: 0.5, marginBottom: 8 },
+  bloque: { marginBottom: 26 },
   tablaContenedor: {
     backgroundColor: "#ffffff", borderRadius: 8, borderWidth: 1, borderColor: BORDER,
-    marginBottom: 14, overflow: "hidden",
+    overflow: "hidden",
   },
   tablaHeaderFila: {
     flexDirection: "row", backgroundColor: SURFACE, paddingVertical: 6, paddingHorizontal: 12,
@@ -95,6 +96,13 @@ const styles = StyleSheet.create({
   },
   footerText: { fontSize: 7.5, color: SLATE },
 });
+
+/**
+ * Props de un bloque de la hoja (título + tabla) con 26 pt de aire abajo. react-pdf cuenta ese margin para decidir si el bloque cabe y,
+ * si no cabe, manda completa a la siguiente hoja una tabla que sí cabía; el minPresenceAhead negativo lo descuenta. Los bloques van como
+ * hijos directos de <Page> (ver PaginaEstatus): dentro de otro View, un margin o padding final que no cabe abre una hoja en blanco.
+ */
+const BLOQUE = { style: styles.bloque, minPresenceAhead: -26 };
 
 const TARJETAS_POR_FILA = 3;
 
@@ -119,6 +127,21 @@ function fmtFechaCorta(fecha: Date | string): string {
   return d.toLocaleDateString("es-MX", { month: "short", day: "numeric", timeZone: "America/Mexico_City" }).replace(".", "");
 }
 
+/**
+ * Título de una tabla: si al pie de la hoja no cabe ni el encabezado de la tabla con su primer renglón, se va con ella a la siguiente.
+ * react-pdf solo aplica minPresenceAhead si el nodo tiene un hermano antes; de ahí el <View /> vacío.
+ */
+function TituloBloque({ children, color, fontSize, presencia = 48 }: { children: ReactNode; color?: string; fontSize?: number; presencia?: number }) {
+  return (
+    <>
+      <View />
+      <Text style={{ ...styles.seccionTitulo, ...(color ? { color } : {}), ...(fontSize ? { fontSize } : {}) }} minPresenceAhead={presencia}>
+        {children}
+      </Text>
+    </>
+  );
+}
+
 function Tarjeta({ titulo, children, flexBasis }: { titulo: string; children: React.ReactNode; flexBasis?: number }) {
   return (
     <View style={flexBasis ? { ...styles.tarjeta, flex: flexBasis } : styles.tarjeta}>
@@ -128,51 +151,23 @@ function Tarjeta({ titulo, children, flexBasis }: { titulo: string; children: Re
   );
 }
 
-/** Dona de disponibilidad — dibujada con dos arcos SVG (sin dependencias de rasterizado, corre igual en servidor que en el navegador). */
-function DonaDisponibilidad({ disponibles, noDisponibles }: { disponibles: number; noDisponibles: number }) {
-  const total = disponibles + noDisponibles;
-  const pct = total > 0 ? Math.round((disponibles / total) * 1000) / 10 : 0;
-  const size = 76;
-  const grosor = 12;
-  const radio = (size - grosor) / 2;
-  const circunferencia = 2 * Math.PI * radio;
-  const largoDisponible = total > 0 ? (disponibles / total) * circunferencia : 0;
-  const centro = size / 2;
-
+/** Barra de avance contra presupuesto: el ancho se topa en 100 % y el color es rojo solo si se excede (el % que se muestra aparte va sin tope). */
+function BarraPresupuestoPdf({ pct }: { pct: number | null }) {
   return (
-    <View style={styles.donaFila}>
-      <View style={{ width: size, height: size, position: "relative" }}>
-        <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-          <Circle cx={centro} cy={centro} r={radio} stroke={total > 0 ? GRIS : BORDER} strokeWidth={grosor} fill="none" />
-          {total > 0 && (
-            <Circle
-              cx={centro}
-              cy={centro}
-              r={radio}
-              stroke={GREEN}
-              strokeWidth={grosor}
-              fill="none"
-              strokeDasharray={`${largoDisponible} ${circunferencia}`}
-              transform={`rotate(-90 ${centro} ${centro})`}
-            />
-          )}
-        </Svg>
-        <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontSize: 13, fontWeight: "bold", color: NAVY }}>{total > 0 ? `${pct}%` : "—"}</Text>
-        </View>
-      </View>
-      <View>
-        <View style={styles.leyendaFila}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: GREEN }} />
-          <Text style={styles.leyendaTexto}>Disp. ({disponibles})</Text>
-        </View>
-        <View style={styles.leyendaFila}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: GRIS }} />
-          <Text style={styles.leyendaTexto}>No disp. ({noDisponibles})</Text>
-        </View>
-      </View>
+    <View style={styles.barraFondo}>
+      {pct !== null && <View style={{ width: `${Math.min(100, pct)}%`, height: "100%", backgroundColor: estadoPresupuesto(pct) === "excedido" ? RED : GREEN }} />}
     </View>
   );
+}
+
+/** % contra presupuesto en texto: verde hasta 100 %, rojo solo si se excede; sin presupuesto, gris. */
+function PctPresupuestoPdf({ pct }: { pct: number | null }) {
+  const estado = estadoPresupuesto(pct);
+  return <Text style={{ fontWeight: "bold", color: estado === "excedido" ? RED : estado === "dentro" ? VERDE_TEXTO : SLATE }}>{pct === null ? "sin presupuesto" : fmtPct(pct)}</Text>;
+}
+
+function etiquetaMotivo(motivo: MotivoIndisponibilidad | "SIN_MOTIVO"): string {
+  return motivo === "SIN_MOTIVO" ? "Sin motivo" : LABEL_MOTIVO[motivo];
 }
 
 function BarraHorizontal({ label, valor, max, color, formatear }: { label: string; valor: number; max: number; color: string; formatear: (v: number) => string }) {
@@ -213,19 +208,6 @@ function etiquetaAlcance(proyectoLabel: string): string {
   return proyectoLabel === "General" ? "Todos los proyectos" : proyectoLabel;
 }
 
-/**
- * true si algún indicador del dashboard (snapshot de "Mis dashboards" al
- * momento del envío, ej. "Enviar ahora") ya cubre este concepto — en ese
- * caso la tarjeta equivalente del resumen del reporte se omite para no
- * mostrar el mismo dato dos veces con cifras potencialmente distintas (una
- * es snapshot actual, la otra es el cálculo propio del periodo del reporte).
- */
-function cubiertoPorDashboard(indicadoresDashboard: IndicadorDashboard[] | undefined, ...palabrasClave: string[]): boolean {
-  if (!indicadoresDashboard || indicadoresDashboard.length === 0) return false;
-  const titulos = indicadoresDashboard.map((i) => i.title.toLowerCase());
-  return palabrasClave.some((p) => titulos.some((t) => t.includes(p)));
-}
-
 function TarjetaKpi({ titulo, valor, caption, campoLabel, reglasColor, sufijo }: { titulo: string; valor: number; caption: string; campoLabel: string; reglasColor?: ReglaColorColumna[]; sufijo?: string }) {
   const color = colorParaValor(valor, campoLabel, reglasColor);
   return (
@@ -236,65 +218,197 @@ function TarjetaKpi({ titulo, valor, caption, campoLabel, reglasColor, sufijo }:
   );
 }
 
-function SubtablaGastoPorPartida({ titulo, categorias, total }: { titulo: string; categorias: { categoria: CategoriaGasto; monto: number }[]; total: number }) {
-  if (categorias.length === 0) {
-    return (
-      <View style={{ marginBottom: 10 }}>
-        <Text style={{ fontSize: 8.5, fontWeight: "bold", color: SLATE, marginBottom: 3 }}>{titulo}</Text>
-        <Text style={{ fontSize: 9.5, color: SLATE, fontStyle: "italic" }}>Sin gastos registrados.</Text>
-      </View>
-    );
-  }
+/** Una fila de la tabla «Por proyecto» (también la de totales): mismas columnas que la página /r/[token]. */
+function FilaProyectoPdf({ proyecto, disponibles, total, sla, gasto, gastoTotal, ejercido, presupuesto, pct, negrita }: { proyecto: string; disponibles: number; total: number; sla: number | null; gasto: ColumnasGasto; gastoTotal: number; ejercido: number; presupuesto: number; pct: number | null; negrita?: boolean }) {
+  const celda = { ...styles.tablaCeldaTexto, textAlign: "right" as const, ...(negrita ? { fontWeight: "bold" as const } : {}) };
   return (
-    <View style={{ marginBottom: 10 }}>
-      <Text style={{ fontSize: 8.5, fontWeight: "bold", color: SLATE, marginBottom: 3 }}>{titulo}</Text>
-      <View style={styles.tablaContenedor}>
-        <View style={styles.tablaHeaderFila}>
-          <Text style={{ ...styles.tablaCeldaHeader, flex: 1 }}>PARTIDA</Text>
-          <Text style={{ ...styles.tablaCeldaHeader, width: 90, textAlign: "right" }}>MONTO</Text>
-        </View>
-        {categorias.map((g) => (
-          <View key={g.categoria} style={styles.tablaFila}>
-            <Text style={{ ...styles.tablaCeldaTexto, flex: 1 }}>{CATEGORIA_GASTO_LABEL[g.categoria] ?? g.categoria}</Text>
-            <Text style={{ ...styles.tablaCeldaTexto, width: 90, textAlign: "right" }}>{fmtMoneyPdf(g.monto)}</Text>
-          </View>
-        ))}
-        <View style={styles.tablaFila}>
-          <Text style={{ ...styles.tablaCeldaTexto, flex: 1, fontWeight: "bold" }}>Total</Text>
-          <Text style={{ ...styles.tablaCeldaTexto, width: 90, textAlign: "right", fontWeight: "bold" }}>{fmtMoneyPdf(total)}</Text>
+    <View style={styles.tablaFila} wrap={false}>
+      <Text style={{ ...celda, flex: 1, textAlign: "left" }}>{proyecto}</Text>
+      <Text style={{ ...celda, width: 58 }}>{disponibles}/{total}</Text>
+      <Text style={{ ...celda, width: 42 }}>{fmtPct(sla)}</Text>
+      <Text style={{ ...celda, width: 62 }}>{fmtMoneyPdf(gasto.gasolina)}</Text>
+      <Text style={{ ...celda, width: 58 }}>{fmtMoneyPdf(gasto.casetas)}</Text>
+      <Text style={{ ...celda, width: 62 }}>{fmtMoneyPdf(gasto.mantenimiento)}</Text>
+      <Text style={{ ...celda, width: 58 }}>{fmtMoneyPdf(gasto.otros)}</Text>
+      <Text style={{ ...celda, width: 68, fontWeight: "bold" }}>{fmtMoneyPdf(gastoTotal)}</Text>
+      <View style={{ width: 140, paddingLeft: 6 }}>
+        <Text style={celda}>
+          {fmtMxnCompacto(ejercido)}
+          {pct !== null ? ` / ${fmtMxnCompacto(presupuesto)}` : ""} · <PctPresupuestoPdf pct={pct} />
+        </Text>
+        <View style={{ marginTop: 3 }}>
+          <BarraPresupuestoPdf pct={pct} />
         </View>
       </View>
     </View>
   );
 }
 
-/**
- * Siempre muestra TRES desgloses, claramente rotulados: el del periodo que
- * cubre este reporte (puede ser 7/15/30/60/90 días), el del mes en curso y el acumulado anual —
- * se pidió explícitamente no mostrar solo uno, para no confundir "gasto del
- * periodo" con "gasto del mes" cuando el periodo configurado no es el mes completo.
- */
-function TablaGastoPorPartida({ datos }: { datos: EstatusFlota }) {
-  if (datos.gastoPorCategoria.length === 0 && datos.gastoPorCategoriaMes.length === 0 && datos.gastoPorCategoriaAnio.length === 0) return null;
-  const nombreMes = datos.hasta.toLocaleDateString("es-MX", { month: "long", year: "numeric", timeZone: "America/Mexico_City" });
+function TablaProyectosPdf({ filas, sla }: { filas: FilaProyectoReporte[]; sla: number | null }) {
+  if (filas.length === 0) return null;
+  const t = totalFilasProyecto(filas);
+  const encabezados: [string, number | undefined][] = [["PROYECTO", undefined], ["DISP./TOTAL", 58], ["SLA", 42], ["GASOLINA", 62], ["CASETAS", 58], ["MANTTO.", 62], ["OTROS", 58], ["TOTAL PERIODO", 68], ["EJERCIDO ANUAL / PRESUP.", 140]];
   return (
-    <View>
-      <Text style={styles.seccionTitulo}>GASTO DEL PROYECTO POR PARTIDA</Text>
-      <SubtablaGastoPorPartida
-        titulo={`DEL PERIODO (${fmtFechaCorta(datos.desde)} – ${fmtFechaCorta(datos.hasta)})`}
-        categorias={datos.gastoPorCategoria}
-        total={datos.gastoTotal}
-      />
-      <SubtablaGastoPorPartida
-        titulo={`MES EN CURSO (${nombreMes.toUpperCase()}, AL ${fmtFechaCorta(datos.hasta)})`}
-        categorias={datos.gastoPorCategoriaMes}
-        total={datos.gastoTotalMes}
-      />
-      <SubtablaGastoPorPartida
-        titulo={`ACUMULADO ANUAL (1 ENE – ${fmtFechaCorta(datos.hasta)})`}
-        categorias={datos.gastoPorCategoriaAnio}
-        total={datos.gastoAcumuladoAnio}
-      />
+    <View {...BLOQUE}>
+      <TituloBloque>POR PROYECTO — UNIDADES, SLA, GASTO DEL PERIODO Y PRESUPUESTO ANUAL</TituloBloque>
+      <View style={styles.tablaContenedor}>
+        <View style={styles.tablaHeaderFila} fixed>
+          {encabezados.map(([titulo, ancho]) => (
+            <Text key={titulo} style={{ ...styles.tablaCeldaHeader, ...(ancho ? { width: ancho, textAlign: "right" } : { flex: 1 }) }}>{titulo}</Text>
+          ))}
+        </View>
+        {filas.map((f, i) => (
+          <FilaProyectoPdf key={`${f.proyecto}-${i}`} proyecto={f.proyecto} disponibles={f.disponiblesAlCorte} total={f.totalUnidades} sla={f.slaPromedio} gasto={columnasGasto(f.gastoPorCategoria)} gastoTotal={f.gastoTotal} ejercido={f.gastoAcumuladoAnio} presupuesto={f.presupuestoAnual} pct={f.pctPresupuestoAnual} />
+        ))}
+        {filas.length > 1 && <FilaProyectoPdf proyecto="Total" disponibles={t.disponiblesAlCorte} total={t.totalUnidades} sla={sla} gasto={t.gasto} gastoTotal={t.gastoTotal} ejercido={t.gastoAcumuladoAnio} presupuesto={t.presupuestoAnual} pct={t.pctPresupuestoAnual} negrita />}
+      </View>
+    </View>
+  );
+}
+
+/** Presupuesto anual vs. ejercido por partida, con el total del año al final. */
+function PresupuestoPartidasPdf({ datos }: { datos: EstatusFlota }) {
+  if (datos.presupuestoPorPartida.length === 0) return null;
+  const pctTotal = datos.presupuestoAnual > 0 ? (datos.gastoAcumuladoAnio / datos.presupuestoAnual) * 100 : null;
+  const filas = [
+    ...datos.presupuestoPorPartida.map((p) => ({ ...p, etiqueta: CATEGORIA_GASTO_LABEL[p.categoria] ?? p.categoria, negrita: false })),
+    { categoria: "TOTAL", etiqueta: "Total del año", presupuestoAnual: datos.presupuestoAnual, ejercido: datos.gastoAcumuladoAnio, pct: pctTotal, negrita: true },
+  ];
+  return (
+    <View {...BLOQUE} wrap={false}>
+      <Text style={styles.seccionTitulo}>
+        PRESUPUESTO ANUAL VS. EJERCIDO POR PARTIDA ({new Date(datos.hasta).toLocaleDateString("es-MX", { year: "numeric", timeZone: "America/Mexico_City" })}, AL {fmtFechaCorta(datos.hasta).toUpperCase()})
+      </Text>
+      <View style={styles.tablaContenedor}>
+        <View style={styles.tablaHeaderFila}>
+          <Text style={{ ...styles.tablaCeldaHeader, width: 150 }}>PARTIDA</Text>
+          <Text style={{ ...styles.tablaCeldaHeader, width: 95, textAlign: "right" }}>PRESUPUESTO</Text>
+          <Text style={{ ...styles.tablaCeldaHeader, width: 95, textAlign: "right" }}>EJERCIDO</Text>
+          <Text style={{ ...styles.tablaCeldaHeader, flex: 1, paddingLeft: 14 }}>AVANCE</Text>
+          <Text style={{ ...styles.tablaCeldaHeader, width: 80, textAlign: "right" }}>%</Text>
+        </View>
+        {filas.map((p) => (
+          <View key={p.categoria} style={{ ...styles.tablaFila, alignItems: "center" }}>
+            <Text style={{ ...styles.tablaCeldaTexto, width: 150, ...(p.negrita ? { fontWeight: "bold" } : {}) }}>{p.etiqueta}</Text>
+            <Text style={{ ...styles.tablaCeldaTexto, width: 95, textAlign: "right" }}>{p.presupuestoAnual > 0 ? fmtMoneyPdf(p.presupuestoAnual) : "—"}</Text>
+            <Text style={{ ...styles.tablaCeldaTexto, width: 95, textAlign: "right" }}>{fmtMoneyPdf(p.ejercido)}</Text>
+            <View style={{ flex: 1, paddingLeft: 14 }}>
+              <BarraPresupuestoPdf pct={p.pct} />
+            </View>
+            <Text style={{ ...styles.tablaCeldaTexto, width: 80, textAlign: "right" }}>
+              <PctPresupuestoPdf pct={p.pct} />
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/** Mes contra mes (meses completos): verde si el cambio es mejora, gris si empeora — nunca rojo. Sin flechas: Helvetica no las trae. */
+function MesVsMesPdf({ mesVsMes }: { mesVsMes: MesVsMesReporte | null }) {
+  return (
+    <View {...BLOQUE} wrap={false}>
+      <Text style={styles.seccionTitulo}>MES CONTRA MES (MESES COMPLETOS)</Text>
+      {mesVsMes === null ? (
+        <View style={{ ...styles.tablaContenedor, padding: 12 }}>
+          <Text style={styles.listaVacio}>Sin un mes completo anterior para comparar.</Text>
+        </View>
+      ) : (
+        <View style={styles.tablaContenedor}>
+          <View style={styles.tablaHeaderFila}>
+            <Text style={{ ...styles.tablaCeldaHeader, flex: 1 }}>INDICADOR</Text>
+            <Text style={{ ...styles.tablaCeldaHeader, width: 120, textAlign: "right" }}>{mesVsMes.mesActual.etiqueta.toUpperCase()}</Text>
+            <Text style={{ ...styles.tablaCeldaHeader, width: 120, textAlign: "right" }}>{mesVsMes.mesAnterior.etiqueta.toUpperCase()}</Text>
+            <Text style={{ ...styles.tablaCeldaHeader, width: 110, textAlign: "right" }}>CAMBIO</Text>
+          </View>
+          {mesVsMes.filas.map((f) => {
+            const c = cambioMes(f);
+            return (
+              <View key={f.indicador} style={styles.tablaFila}>
+                <Text style={{ ...styles.tablaCeldaTexto, flex: 1 }}>{f.indicador}</Text>
+                <Text style={{ ...styles.tablaCeldaTexto, width: 120, textAlign: "right" }}>{fmtValorMes(f.actual, f.formato)}</Text>
+                <Text style={{ ...styles.tablaCeldaTexto, width: 120, textAlign: "right" }}>{fmtValorMes(f.anterior, f.formato)}</Text>
+                <Text style={{ ...styles.tablaCeldaTexto, width: 110, textAlign: "right", fontWeight: "bold", color: c?.mejora ? VERDE_TEXTO : SLATE }}>
+                  {c ? `${fmtCambioMes(c.diferencia, f.formato)}${c.mejora === null ? "" : c.mejora ? " (mejora)" : " (empeora)"}` : "—"}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** OC sin pagar al corte: resumen por estatus y detalle agrupado por estatus. */
+function OcSinPagarPdf({ oc }: { oc: OcSinPagarReporte }) {
+  return (
+    <View {...BLOQUE}>
+      {/* Título y resumen juntos: si no caben al pie de la hoja, pasan juntos a la siguiente. */}
+      <View wrap={false}>
+        <Text style={styles.seccionTitulo}>
+          OC SIN PAGAR AL CORTE ({oc.total} · {fmtMoneyPdf(oc.monto)})
+        </Text>
+        {oc.total === 0 ? (
+          <View style={{ ...styles.tablaContenedor, padding: 12 }}>
+            <Text style={styles.listaVacio}>Sin órdenes de compra pendientes de pago al corte.</Text>
+          </View>
+        ) : (
+          <View style={{ ...styles.tablaContenedor, width: 360 }}>
+            <View style={styles.tablaHeaderFila}>
+              <Text style={{ ...styles.tablaCeldaHeader, flex: 1 }}>ESTATUS</Text>
+              <Text style={{ ...styles.tablaCeldaHeader, width: 70, textAlign: "right" }}>CANTIDAD</Text>
+              <Text style={{ ...styles.tablaCeldaHeader, width: 95, textAlign: "right" }}>MONTO</Text>
+            </View>
+            {[...oc.porEstatus.map((g) => ({ ...g, etiqueta: ESTATUS_GASTO_LABEL[g.estatus] ?? g.estatus, negrita: false })), { estatus: "TOTAL", etiqueta: "Total", cantidad: oc.total, monto: oc.monto, negrita: true }].map((g) => (
+              <View key={g.estatus} style={styles.tablaFila}>
+                <Text style={{ ...styles.tablaCeldaTexto, flex: 1, ...(g.negrita ? { fontWeight: "bold" } : {}) }}>{g.etiqueta}</Text>
+                <Text style={{ ...styles.tablaCeldaTexto, width: 70, textAlign: "right" }}>{g.cantidad}</Text>
+                <Text style={{ ...styles.tablaCeldaTexto, width: 95, textAlign: "right" }}>{fmtMoneyPdf(g.monto)}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
+      {oc.total > 0 && (
+        <>
+          <Text style={{ ...styles.kpiCaption, marginTop: 8 }}>{oc.scSinOdc} con solicitud de compra (SC) todavía sin orden de compra (ODC).</Text>
+          {oc.porEstatus.map((g) => {
+            const items = oc.items.filter((it) => it.estatus === g.estatus);
+            if (items.length === 0) return null;
+            return (
+              <View key={g.estatus} style={{ marginTop: 14 }}>
+                <TituloBloque fontSize={8.5}>
+                  {(ESTATUS_GASTO_LABEL[g.estatus] ?? g.estatus).toUpperCase()} ({g.cantidad} · {fmtMoneyPdf(g.monto)}){items.length < g.cantidad ? ` — SE MUESTRAN ${items.length}` : ""}
+                </TituloBloque>
+                <View style={styles.tablaContenedor}>
+                  <View style={styles.tablaHeaderFila} fixed>
+                    <Text style={{ ...styles.tablaCeldaHeader, width: 55 }}>FECHA</Text>
+                    <Text style={{ ...styles.tablaCeldaHeader, width: 120 }}>PROYECTO</Text>
+                    <Text style={{ ...styles.tablaCeldaHeader, width: 60 }}>UNIDAD</Text>
+                    <Text style={{ ...styles.tablaCeldaHeader, width: 95 }}>PARTIDA</Text>
+                    <Text style={{ ...styles.tablaCeldaHeader, flex: 1 }}>PROVEEDOR</Text>
+                    <Text style={{ ...styles.tablaCeldaHeader, width: 120 }}>SC / ODC</Text>
+                    <Text style={{ ...styles.tablaCeldaHeader, width: 75, textAlign: "right" }}>MONTO</Text>
+                  </View>
+                  {items.map((it) => (
+                    <View key={it.id} style={styles.tablaFila} wrap={false}>
+                      <Text style={{ ...styles.tablaCeldaTexto, width: 55 }}>{fmtFechaCorta(it.fecha)}</Text>
+                      <Text style={{ ...styles.tablaCeldaTexto, width: 120 }}>{it.proyecto ?? "—"}</Text>
+                      <Text style={{ ...styles.tablaCeldaTexto, width: 60 }}>{it.numeroEconomico ?? "—"}</Text>
+                      <Text style={{ ...styles.tablaCeldaTexto, width: 95 }}>{CATEGORIA_GASTO_LABEL[it.categoria] ?? it.categoria}</Text>
+                      <Text style={{ ...styles.tablaCeldaTexto, flex: 1 }}>{it.proveedor ?? "—"}</Text>
+                      <Text style={{ ...styles.tablaCeldaTexto, width: 120 }}>{[it.sc ? `SC: ${it.sc}` : null, it.odc ? `ODC: ${it.odc}` : null].filter(Boolean).join(" · ") || "—"}</Text>
+                      <Text style={{ ...styles.tablaCeldaTexto, width: 75, textAlign: "right" }}>{fmtMoneyPdf(it.costo)}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            );
+          })}
+        </>
+      )}
     </View>
   );
 }
@@ -310,15 +424,24 @@ function TablaGastoPorPartida({ datos }: { datos: EstatusFlota }) {
  */
 
 function TablaUnidadesNoDisponibles({ datos }: { datos: EstatusFlota }) {
-  if (datos.indisponibilidadDetalle.length === 0) return <TablaGastoPorPartida datos={datos} />;
+  if (datos.indisponibilidadDetalle.length === 0) {
+    return (
+      <View {...BLOQUE}>
+        <TituloBloque>UNIDADES NO DISPONIBLES — DETALLE (0)</TituloBloque>
+        <View style={{ ...styles.tablaContenedor, padding: 12 }}>
+          <Text style={styles.listaVacio}>Todas las unidades activas estaban disponibles al corte.</Text>
+        </View>
+      </View>
+    );
+  }
   const filas = [...datos.indisponibilidadDetalle].sort((a, b) => {
-    const etiquetaA = a.motivo === "SIN_MOTIVO" ? "Sin motivo" : LABEL_MOTIVO[a.motivo];
-    const etiquetaB = b.motivo === "SIN_MOTIVO" ? "Sin motivo" : LABEL_MOTIVO[b.motivo];
+    const etiquetaA = etiquetaMotivo(a.motivo);
+    const etiquetaB = etiquetaMotivo(b.motivo);
     return etiquetaA !== etiquetaB ? etiquetaA.localeCompare(etiquetaB) : a.numeroEconomico.localeCompare(b.numeroEconomico);
   });
   return (
-    <View>
-      <Text style={styles.seccionTitulo}>UNIDADES NO DISPONIBLES — DETALLE ({filas.length})</Text>
+    <View {...BLOQUE}>
+      <TituloBloque>UNIDADES NO DISPONIBLES — DETALLE ({filas.length})</TituloBloque>
       <View style={styles.tablaContenedor}>
         <View style={styles.tablaHeaderFila}>
           <Text style={{ ...styles.tablaCeldaHeader, width: 55 }}>ECONÓMICO</Text>
@@ -337,7 +460,7 @@ function TablaUnidadesNoDisponibles({ datos }: { datos: EstatusFlota }) {
             <Text style={{ ...styles.tablaCeldaTexto, width: 130, paddingRight: 6 }}>{u.vehiculo ?? "—"}</Text>
             <Text style={{ ...styles.tablaCeldaTexto, width: 55 }}>{u.tipoVehiculo ? TIPO_VEHICULO_LABEL[u.tipoVehiculo] : "—"}</Text>
             <Text style={{ ...styles.tablaCeldaTexto, width: 100 }}>{u.proyecto ?? "—"}</Text>
-            <Text style={{ ...styles.tablaCeldaTexto, width: 85 }}>{u.motivo === "SIN_MOTIVO" ? "Sin motivo" : LABEL_MOTIVO[u.motivo]}</Text>
+            <Text style={{ ...styles.tablaCeldaTexto, width: 85 }}>{etiquetaMotivo(u.motivo)}</Text>
             <Text style={{ ...styles.tablaCeldaTexto, flex: 1 }}>{u.motivoDetalle ?? "—"}</Text>
             <Text style={{ ...styles.tablaCeldaTexto, width: 55 }}>{u.fechaIngresoTaller ? fmtFechaCorta(u.fechaIngresoTaller) : "—"}</Text>
             <Text style={{ ...styles.tablaCeldaTexto, width: 55 }}>{u.fechaEstimadaSalida ? fmtFechaCorta(u.fechaEstimadaSalida) : "—"}</Text>
@@ -345,7 +468,6 @@ function TablaUnidadesNoDisponibles({ datos }: { datos: EstatusFlota }) {
           </View>
         ))}
       </View>
-      <TablaGastoPorPartida datos={datos} />
     </View>
   );
 }
@@ -362,8 +484,8 @@ function TablaFlotaPorProyecto({ datos }: { datos: FlotaProyecto[] }) {
   const tiposPresentes = TIPOS_VEHICULO_ORDEN.filter((t) => datos.some((p) => (p.porTipo[t] ?? 0) > 0));
   const totalGeneral = datos.reduce((acc, p) => acc + p.total, 0);
   return (
-    <View>
-      <Text style={styles.seccionTitulo}>FLOTA POR PROYECTO ({totalGeneral} unidades activas)</Text>
+    <View {...BLOQUE}>
+      <TituloBloque>FLOTA POR PROYECTO ({totalGeneral} unidades activas)</TituloBloque>
       <View style={styles.tablaContenedor}>
         <View style={styles.tablaHeaderFila}>
           <Text style={{ ...styles.tablaCeldaHeader, width: 220 }}>PROYECTO</Text>
@@ -424,10 +546,12 @@ function TarjetaIndicadorDashboard({ indicador }: { indicador: IndicadorDashboar
 }
 
 /** Lista simple de unidades (checklists / GPS) — misma tabla que tablaUnidades del correo. */
-function TablaUnidades({ titulo, filas, columnaDetalle, vacio }: { titulo: string; filas: UnidadReporteItem[]; columnaDetalle: string; vacio: string }) {
+function TablaUnidades({ titulo, filas, columnaDetalle, vacio, colorTitulo }: { titulo: string; filas: UnidadReporteItem[]; columnaDetalle: string; vacio: string; colorTitulo?: string }) {
   return (
-    <View style={{ marginBottom: 12 }}>
-      <Text style={styles.seccionTitulo}>{titulo} ({filas.length})</Text>
+    <View {...BLOQUE}>
+      <TituloBloque color={colorTitulo}>
+        {titulo} ({filas.length})
+      </TituloBloque>
       {filas.length === 0 ? (
         <View style={{ ...styles.tablaContenedor, padding: 12 }}>
           <Text style={styles.listaVacio}>{vacio}</Text>
@@ -455,10 +579,10 @@ function TablaUnidades({ titulo, filas, columnaDetalle, vacio }: { titulo: strin
 function TablaSiniestros({ datos }: { datos: EstatusFlota }) {
   const filas = datos.siniestrosDetalle;
   return (
-    <View style={{ marginBottom: 12 }}>
-      <Text style={styles.seccionTitulo}>
+    <View {...BLOQUE}>
+      <TituloBloque>
         SINIESTROS ({datos.siniestrosPeriodo} en el periodo · {datos.siniestrosAcumuladoAnio} acumulados en el año)
-      </Text>
+      </TituloBloque>
       {filas.length === 0 ? (
         <View style={{ ...styles.tablaContenedor, padding: 12 }}>
           <Text style={styles.listaVacio}>Sin siniestros registrados en el periodo.</Text>
@@ -473,7 +597,7 @@ function TablaSiniestros({ datos }: { datos: EstatusFlota }) {
             <Text style={{ ...styles.tablaCeldaHeader, width: 80 }}>TIPO</Text>
             <Text style={{ ...styles.tablaCeldaHeader, width: 75 }}>ESTATUS</Text>
             <Text style={{ ...styles.tablaCeldaHeader, width: 70, textAlign: "right" }}>COSTO/EST.</Text>
-            <Text style={{ ...styles.tablaCeldaHeader, flex: 1 }}>DESCRIPCIÓN</Text>
+            <Text style={{ ...styles.tablaCeldaHeader, flex: 1, paddingLeft: 10 }}>DESCRIPCIÓN</Text>
           </View>
           {filas.map((s, i) => (
             <View key={`${s.id}-${i}`} style={styles.tablaFila}>
@@ -484,7 +608,7 @@ function TablaSiniestros({ datos }: { datos: EstatusFlota }) {
               <Text style={{ ...styles.tablaCeldaTexto, width: 80 }}>{TIPO_SINIESTRO_LABEL[s.tipo] ?? s.tipo}</Text>
               <Text style={{ ...styles.tablaCeldaTexto, width: 75 }}>{ESTATUS_SINIESTRO_LABEL[s.estatus] ?? s.estatus}</Text>
               <Text style={{ ...styles.tablaCeldaTexto, width: 70, textAlign: "right" }}>{s.costo !== null ? fmtMoneyPdf(s.costo) : "—"}</Text>
-              <Text style={{ ...styles.tablaCeldaTexto, flex: 1 }}>{s.descripcion}</Text>
+              <Text style={{ ...styles.tablaCeldaTexto, flex: 1, paddingLeft: 10 }}>{s.descripcion}</Text>
             </View>
           ))}
         </View>
@@ -495,10 +619,10 @@ function TablaSiniestros({ datos }: { datos: EstatusFlota }) {
 
 function SubtablaApoyoPdf({ titulo, items, totalMonto }: { titulo: string; items: ApoyoReporteItem[]; totalMonto: number }) {
   return (
-    <View style={{ marginBottom: 10 }}>
-      <Text style={{ ...styles.seccionTitulo, fontSize: 8.5 }}>
+    <View style={{ marginTop: 14 }}>
+      <TituloBloque fontSize={8.5}>
         {titulo} ({items.length} solicitudes · {fmtMoneyPdf(totalMonto)})
-      </Text>
+      </TituloBloque>
       {items.length === 0 ? (
         <View style={{ ...styles.tablaContenedor, padding: 12 }}>
           <Text style={styles.listaVacio}>Sin solicitudes registradas.</Text>
@@ -537,10 +661,11 @@ function TablaApoyosComprasFinanzas({ datos }: { datos: EstatusFlota }) {
   const totalGeneral = datos.totalApoyosCompras + datos.totalApoyosFinanzas + datos.apoyosOtros.reduce((acc, a) => acc + a.costo, 0);
   const totalItems = datos.apoyosCompras.length + datos.apoyosFinanzas.length + datos.apoyosOtros.length;
   return (
-    <View style={{ marginBottom: 12 }}>
-      <Text style={styles.seccionTitulo}>
+    <View {...BLOQUE}>
+      {/* Más presencia: lo que sigue es otro título (el de la primera subtabla) con su propia presencia. */}
+      <TituloBloque presencia={80}>
         APOYOS DE COMPRAS Y FINANZAS ({totalItems} solicitudes · {fmtMoneyPdf(totalGeneral)})
-      </Text>
+      </TituloBloque>
       <SubtablaApoyoPdf titulo="APOYOS DE COMPRAS" items={datos.apoyosCompras} totalMonto={datos.totalApoyosCompras} />
       <SubtablaApoyoPdf titulo="APOYOS DE FINANZAS" items={datos.apoyosFinanzas} totalMonto={datos.totalApoyosFinanzas} />
       {datos.apoyosOtros.length > 0 && (
@@ -560,24 +685,18 @@ function PaginaEstatus({
   indicadoresDashboard?: IndicadorDashboard[];
   ordenSecciones?: SeccionReporteId[];
 }) {
-  const pctPresupuesto = datos.presupuestoMes.asignado > 0 ? Math.round((datos.gastoTotal / datos.presupuestoMes.asignado) * 100) : 0;
+  const c = datos.cuadre;
 
   // Un renderer por sección — permite que quien configura el reporte
   // (EstatusFlotaModal) decida el orden en que aparecen, en vez de un orden
   // fijo en el código. Cada uno puede devolver `null` (ej. sin datos
-  // adicionales elegidos) sin dejar un hueco visible.
+  // adicionales elegidos) sin dejar un hueco visible. Mismas reglas que la
+  // página /r/[token]: un solo % de disponibilidad (el SLA del periodo), rojo
+  // solo si se excede el presupuesto y gris para las no disponibles.
   const seccionesDisponibles: Record<SeccionReporteId, () => React.ReactNode> = {
-    // Contrato dic-2026: secciones nuevas, las pintan los agentes C1 (correo) y C2 (página y PDF).
-    resumenBreve: () => null,
-    tablaProyectos: () => null,
-    mesVsMes: () => null,
-    ocSinPagar: () => null,
-    movimientoSinTurno: () => null,
-
+    // Sin presupuesto ni SLA/disponibilidad del dashboard: el reporte trae los suyos, del periodo (nunca dos % que no cuadran).
     indicadoresDashboard: () => {
-      const kpisEfectivos = (indicadoresDashboard ?? []).filter(
-        (ind) => !ind.title.toLowerCase().includes("presupuesto")
-      );
+      const kpisEfectivos = (indicadoresDashboard ?? []).filter((ind) => !/presupuesto|sla|disponib/i.test(ind.title));
       if (kpisEfectivos.length === 0) return null;
       return (
         <>
@@ -592,113 +711,57 @@ function PaginaEstatus({
       );
     },
 
-    disponibilidad: () => {
-      const tarjetasResumen: ReactNode[] = [];
-      if (!cubiertoPorDashboard(indicadoresDashboard, "sla"))
-        tarjetasResumen.push(
-          <Tarjeta key="sla" titulo="SLA del periodo">
-            <Text style={styles.kpiValor}>{datos.slaPromedio !== null ? `${datos.slaPromedio}%` : "—"}</Text>
-            <Text style={styles.kpiCaption}>Del {fmtFechaPdf(datos.desde)} al {fmtFechaPdf(datos.hasta)} (ponderado)</Text>
-          </Tarjeta>
-        );
-      if (!cubiertoPorDashboard(indicadoresDashboard, "unidades"))
-        tarjetasResumen.push(
-          <Tarjeta key="unidades" titulo="Disponibilidad al corte">
-            <Text style={styles.kpiValor}>{datos.totalUnidades}</Text>
-            <Text style={styles.kpiCaption}>Al corte del {fmtFechaPdf(datos.hasta)} ({datos.unidadesDisponibles} disp. · {datos.unidadesNoDisponibles} no disp.)</Text>
-          </Tarjeta>
-        );
-      tarjetasResumen.push(
-        <Tarjeta key="siniestros" titulo="Siniestros">
-          <Text style={styles.kpiValor}>{datos.siniestrosPeriodo}</Text>
-          <Text style={styles.kpiCaption}>en el periodo · {datos.siniestrosAcumuladoAnio} acumulados en el año</Text>
-        </Tarjeta>
-      );
-      if (!cubiertoPorDashboard(indicadoresDashboard, "checklist")) {
-        const bloqueChk = (tipo: string, pct: number | null, con: number, total: number) => {
-          const extraTotal = total > con ? ` (${total} en total)` : "";
-          const detalle =
-            datos.unidadesMovieron > 0
-              ? `${con} de ${datos.unidadesMovieron} unidades que se movieron${extraTotal}`
-              : `${con} con checklist (0 con movimiento GPS)`;
-          return (
-            <View style={{ marginBottom: 4 }}>
-              <Text style={styles.kpiValor}>{pct !== null ? `${pct}%` : "—"}</Text>
-              <Text style={{ ...styles.kpiCaption, fontWeight: "bold", fontSize: 6.5, textTransform: "uppercase", marginBottom: 2 }}>
-                Checklists {tipo} del periodo
-              </Text>
-              <Text style={styles.kpiCaption}>{detalle}</Text>
-            </View>
-          );
-        };
-        tarjetasResumen.push(
-          <Tarjeta key="checklists" titulo="Actividad de checklists">
-            {bloqueChk("diarios", datos.pctChecklistDiario, datos.unidadesConChecklistDiario, datos.unidadesConChecklistDiarioTotal)}
-            {bloqueChk("semanales", datos.pctChecklistSemanal, datos.unidadesConChecklistSemanal, datos.unidadesConChecklistSemanalTotal)}
-          </Tarjeta>
-        );
-      }
-      if (!cubiertoPorDashboard(indicadoresDashboard, "no disponible", "unidades", "disponible"))
-        tarjetasResumen.push(
-          <Tarjeta key="no-disponibles" titulo="Unidades no disponibles al corte">
-            <Text style={styles.kpiValor}>{datos.unidadesNoDisponibles}</Text>
-            <Text style={styles.kpiCaption}>Al corte del {fmtFechaPdf(datos.hasta)} (de {datos.totalUnidades} totales)</Text>
-          </Tarjeta>
-        );
-
-      // Presupuesto anualizado: Gasto acumulado en lo que va del año y en el mismo recuadro el valor presupuestado
-      const pctPresupuestoAnual = datos.presupuestoAnual > 0 ? Math.round((datos.gastoAcumuladoAnio / datos.presupuestoAnual) * 100) : 0;
-      tarjetasResumen.push(
-        <Tarjeta key="presupuesto" titulo="Presupuesto anualizado">
-          <Text style={styles.kpiValor}>{fmtMoneyPdf(datos.gastoAcumuladoAnio)}</Text>
-          <Text style={{ ...styles.kpiCaption, fontWeight: "bold", fontSize: 6.5, textTransform: "uppercase", marginBottom: 2 }}>
-            Acumulado en lo que va del año
-          </Text>
-          <View style={styles.barraFondo}>
-            <View
-              style={{
-                width: `${Math.min(100, pctPresupuestoAnual)}%`,
-                height: "100%",
-                backgroundColor: pctPresupuestoAnual > 100 ? RED : GREEN,
-              }}
-            />
-          </View>
-          <Text style={{ ...styles.kpiCaption, marginTop: 3 }}>
-            Presupuestado: {fmtMoneyPdf(datos.presupuestoAnual)}{datos.presupuestoAnual > 0 ? ` · ${pctPresupuestoAnual}% ejercido` : ""}
-          </Text>
-        </Tarjeta>
-      );
-      return enGrupos(tarjetasResumen, TARJETAS_POR_FILA).map((grupo, i) => (
-        <View key={i} style={styles.fila} wrap={false}>
-          {grupo}
+    resumenBreve: () =>
+      datos.resumenTexto.length === 0 ? null : (
+        <View style={{ ...styles.tablaContenedor, padding: 12, marginBottom: 14 }} wrap={false}>
+          <Text style={styles.seccionTitulo}>RESUMEN</Text>
+          {datos.resumenTexto.map((t, i) => (
+            <Text key={i} style={styles.listaItem}>
+              • {t}
+            </Text>
+          ))}
         </View>
-      ));
-    },
+      ),
 
-    presupuestoPartidas: () => (
-      <View style={styles.fila} wrap={false}>
-        <Tarjeta titulo="Disponibilidad al corte">
-          <DonaDisponibilidad disponibles={datos.unidadesDisponibles} noDisponibles={datos.unidadesNoDisponibles} />
-          <Text style={{ ...styles.kpiCaption, marginTop: 4 }}>
-            Al corte del {fmtFechaPdf(datos.hasta)}
+    tablaProyectos: () => <TablaProyectosPdf filas={datos.filasProyecto} sla={datos.slaPromedio} />,
+
+    disponibilidad: () => (
+      <View style={{ marginBottom: 14 }} wrap={false}>
+        <View style={{ ...styles.fila, marginBottom: c.notas.length > 0 ? 6 : 0 }}>
+          <Tarjeta titulo="SLA del periodo">
+            <Text style={styles.kpiValor}>{fmtPct(datos.slaPromedio)}</Text>
+            <Text style={styles.kpiCaption}>Disponibilidad promedio del {fmtFechaPdf(datos.desde)} al {fmtFechaPdf(datos.hasta)}</Text>
+          </Tarjeta>
+          <Tarjeta titulo={`Unidades al corte (${fmtFechaPdf(datos.hasta)})`}>
+            <Text style={styles.kpiValor}>{c.activas}</Text>
+            <Text style={styles.kpiCaption}>
+              {c.disponiblesAlCorte} disponibles + <Text style={{ color: GRIS }}>{c.noDisponiblesAlCorte} no disponibles</Text> = {c.activas} activas
+            </Text>
+            {c.bajas > 0 && <Text style={styles.kpiCaption}>De {c.registradas} registradas, {c.bajas === 1 ? "1 dada de baja no cuenta" : `${c.bajas} dadas de baja no cuentan`}.</Text>}
+          </Tarjeta>
+          <Tarjeta titulo="No disponibles por motivo">
+            {datos.porMotivo.length === 0 ? (
+              <Text style={styles.listaVacio}>Ninguna</Text>
+            ) : (
+              datos.porMotivo.map((m) => (
+                <Text key={m.motivo} style={{ ...styles.listaItem, color: SLATE }}>
+                  • {etiquetaMotivo(m.motivo)}: {m.cantidad}
+                </Text>
+              ))
+            )}
+          </Tarjeta>
+        </View>
+        {c.notas.map((n, i) => (
+          <Text key={i} style={styles.kpiCaption}>
+            • {n}
           </Text>
-        </Tarjeta>
-        <Tarjeta titulo="Gasto del periodo vs. presupuesto">
-          <Text style={styles.kpiValor}>{fmtMoneyPdf(datos.gastoTotal)}</Text>
-          <View style={styles.barraFondo}>
-            <View style={{ width: `${Math.min(100, pctPresupuesto)}%`, height: "100%", backgroundColor: pctPresupuesto > 100 ? RED : GREEN }} />
-          </View>
-          <Text style={styles.kpiCaption}>Mes: {fmtMoneyPdf(datos.presupuestoMes.asignado)} · {pctPresupuesto}%</Text>
-        </Tarjeta>
-        <TarjetaBarras
-          titulo="Desglose de gastos del periodo"
-          vacio="Sin gastos registrados en el periodo."
-          formatear={fmtMoneyPdf}
-          filas={datos.gastoPorCategoria.map((g) => ({ label: CATEGORIA_GASTO_LABEL[g.categoria] ?? g.categoria, valor: g.monto }))}
-        />
+        ))}
       </View>
     ),
 
+    presupuestoPartidas: () => <PresupuestoPartidasPdf datos={datos} />,
+
+    mesVsMes: () => <MesVsMesPdf mesVsMes={datos.mesVsMes} />,
     flotaPorProyecto: () => <TablaFlotaPorProyecto datos={datos.flotaPorProyecto} />,
 
     proximosServicios: () => (
@@ -716,10 +779,27 @@ function PaginaEstatus({
 
     apoyosComprasFinanzas: () => <TablaApoyosComprasFinanzas datos={datos} />,
 
+    ocSinPagar: () => <OcSinPagarPdf oc={datos.ocSinPagar} />,
+
     checklistsPendientes: () => (
       <>
-        <TablaUnidades titulo="CHECKLISTS DIARIOS PENDIENTES — DÍAS CON MOVIMIENTO GPS SIN DIARIO" filas={datos.checklistsPendientes.diarios} columnaDetalle="DIARIOS PENDIENTES (FECHAS)" vacio="Ninguna unidad se movió sin checklist diario en el periodo." />
-        <TablaUnidades titulo="CHECKLISTS SEMANALES PENDIENTES — SIN SEMANAL EN EL PERIODO" filas={datos.checklistsPendientes.semanales} columnaDetalle="DISPONIBILIDAD AL CORTE" vacio="Todas las unidades tienen al menos un checklist semanal en el periodo." />
+        <View style={styles.fila} wrap={false}>
+          <Tarjeta titulo="Checklist diario">
+            <Text style={styles.kpiValor}>{fmtPct(datos.checklistDiario.pct)}</Text>
+            <Text style={styles.kpiCaption}>
+              {datos.checklistDiario.diasConCambio === 0 ? "Sin cambios de operador en Mi Turno en el periodo." : `${datos.checklistDiario.diasConDiario} de ${datos.checklistDiario.diasConCambio} días con cambio de operador en Mi Turno tuvieron diario.`}
+            </Text>
+          </Tarjeta>
+          <Tarjeta titulo="Checklist semanal">
+            <Text style={styles.kpiValor}>{fmtPct(datos.checklistSemanal.pct)}</Text>
+            <Text style={styles.kpiCaption}>
+              {datos.checklistSemanal.conSemanal} de {datos.checklistSemanal.disponibles} unidades disponibles con semanal en el periodo.
+            </Text>
+          </Tarjeta>
+          <View style={{ flex: 1 }} />
+        </View>
+        <TablaUnidades titulo="DIARIOS PENDIENTES — DÍAS CON CAMBIO DE OPERADOR SIN DIARIO" filas={datos.checklistsPendientes.diarios} columnaDetalle="DÍAS SIN DIARIO" vacio="Todos los días con cambio de operador tuvieron diario." />
+        <TablaUnidades titulo="SEMANALES PENDIENTES — DISPONIBLES SIN SEMANAL" filas={datos.checklistsPendientes.semanales} columnaDetalle="DISPONIBILIDAD AL CORTE" vacio="Todas las unidades disponibles tienen checklist semanal." />
       </>
     ),
 
@@ -730,7 +810,18 @@ function PaginaEstatus({
       </>
     ),
 
-    gpsSinMovimiento: () => <TablaUnidades titulo="UNIDADES SIN MOVIMIENTO GPS (MENOS DE 1 KM)" filas={datos.gpsSinMovimiento} columnaDetalle="RECORRIDO" vacio="Todas las unidades que reportaron GPS se movieron." />,
+    // Alerta, no falla: título en ámbar, nunca rojo.
+    movimientoSinTurno: () => <TablaUnidades titulo="ALERTA — UNIDADES CON MOVIMIENTO SIN TURNO" colorTitulo={AMBAR} filas={datos.movimientoSinTurno} columnaDetalle="DÍAS CON MOVIMIENTO SIN TURNO" vacio="Toda la operación del periodo tuvo turno registrado." />,
+
+    gpsSinMovimiento: () => (
+      <>
+        <Text style={{ ...styles.kpiCaption, marginTop: 0, marginBottom: 8 }}>
+          GPS del periodo: {c.gpsMovieron} se movieron + {c.gpsSinMovimiento} sin movimiento + {c.gpsSinReporte} sin reporte = {c.activas} unidades activas.
+        </Text>
+        <TablaUnidades titulo="UNIDADES SIN MOVIMIENTO GPS (MENOS DE 1 KM)" filas={datos.gpsSinMovimiento} columnaDetalle="RECORRIDO" vacio="Todas las unidades que reportaron GPS se movieron." />
+        <TablaUnidades titulo="UNIDADES SIN REPORTE GPS EN EL PERIODO" filas={datos.gpsSinReporte} columnaDetalle="ÚLTIMO REPORTE" vacio="Todas las unidades reportaron GPS en el periodo." />
+      </>
+    ),
 
     datosAdicionales: () => {
       if (datos.camposExtra.length === 0) return null;
@@ -817,7 +908,7 @@ function PaginaEstatus({
       </View>
 
       {ordenSecciones.map((id) => (
-        <View key={id}>{seccionesDisponibles[id]()}</View>
+        <Fragment key={id}>{seccionesDisponibles[id]()}</Fragment>
       ))}
 
       <View style={styles.footer} fixed>
@@ -843,7 +934,7 @@ function tamanoGraficaPdf(ancho: number, alto: number): { width: number; height:
 /** Tabla de un widget de la vista de dashboard incluida en el reporte. */
 function TablaWidgetVista({ widget }: { widget: Extract<WidgetReporte, { tipo: "tabla" }> }) {
   return (
-    <View style={{ marginBottom: 14 }} wrap={widget.filas.length > 15}>
+    <View {...BLOQUE} wrap={widget.filas.length > 15}>
       <Text style={styles.seccionTitulo}>{widget.titulo.toUpperCase()}</Text>
       <View style={styles.tablaContenedor}>
         <View style={styles.tablaHeaderFila} fixed>
