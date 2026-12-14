@@ -28,20 +28,44 @@ function opcionesDe(label: Record<string, string>): { valor: string; label: stri
 export const SENTINEL_MES_ACTUAL = "__MES_ACTUAL__";
 export const SENTINEL_MES_ANTERIOR = "__MES_ANTERIOR__";
 
+// Tomas de Mi Turno de la unidad `u` hechas por una persona distinta a la de su
+// toma anterior (o la primera registrada): el checklist diario solo se pide el
+// día de esas tomas. Misma regla que diasConCambioDeOperador (src/lib/checklist-turno.ts). Columna: inicio.
+const TOMAS_CON_CAMBIO = `SELECT t."inicio" FROM (
+    SELECT b."inicio", COALESCE(b."operadorId", b."usuarioId") AS persona,
+           LAG(COALESCE(b."operadorId", b."usuarioId")) OVER (ORDER BY b."inicio") AS anterior
+    FROM "BitacoraUsoUnidad" b WHERE b."numeroEconomico" = u."numeroEconomico"
+  ) t WHERE t.persona IS DISTINCT FROM t.anterior`;
+
 // Días de la semana en curso (lunes a hoy, hora de México) en que la unidad `u`
-// se movió >= 1 km según GPS sin checklist diario de ese día. Columna: dia (date).
+// cambió de operador en Mi Turno sin checklist diario de ese día. Columna: dia (date).
 const DIAS_SIN_DIARIO_SEMANA = `SELECT d.dia FROM (
+    SELECT DISTINCT ((c."inicio" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date AS dia
+    FROM (${TOMAS_CON_CAMBIO}) c
+    WHERE c."inicio" >= (date_trunc('week', NOW() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'UTC'
+  ) d
+  WHERE NOT EXISTS (
+    SELECT 1 FROM "Checklist" ck
+    WHERE ck."numeroEconomico" = u."numeroEconomico" AND ck."tipo" = 'DIARIO'
+      AND ((ck."fecha" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date = d.dia
+  )`;
+
+// Alerta «movimiento sin turno»: días de la semana en curso en que la unidad `u`
+// se movió ≥ 1 km según GPS y nadie la tenía tomada en Mi Turno. Misma regla que
+// diasConMovimientoSinTurno (src/lib/checklist-turno.ts). Columna: dia (date).
+const DIAS_MOVIMIENTO_SIN_TURNO_SEMANA = `SELECT m.dia FROM (
     SELECT ((g."timestamp" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date AS dia
     FROM "PosicionGPS" g
     WHERE g."numeroEconomico" = u."numeroEconomico" AND g."kmValidado" IS NOT NULL AND g."esAnomalo" = false
       AND g."timestamp" >= (date_trunc('week', NOW() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'UTC'
     GROUP BY 1
     HAVING MAX(g."kmValidado") - MIN(g."kmValidado") >= 1
-  ) d
+  ) m
   WHERE NOT EXISTS (
-    SELECT 1 FROM "Checklist" ck
-    WHERE ck."numeroEconomico" = u."numeroEconomico" AND ck."tipo" = 'DIARIO'
-      AND ((ck."fecha" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date = d.dia
+    SELECT 1 FROM "BitacoraUsoUnidad" b
+    WHERE b."numeroEconomico" = u."numeroEconomico"
+      AND ((b."inicio" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date <= m.dia
+      AND (b."fin" IS NULL OR ((b."fin" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date >= m.dia)
   )`;
 
 export type TipoCampo = "texto" | "fecha_mes" | "fecha_dia" | "numero" | "geografico";
@@ -179,7 +203,7 @@ export const BI_DATASETS: DatasetMeta[] = [
     label: "Inventario de unidades",
     from: `"Unidad" u LEFT JOIN "Proyecto" p ON p.id = u."proyectoId" LEFT JOIN "Operador" r ON r.id = u."resguardanteId"`,
     proyectoScopeExpr: `u."proyectoId"`,
-    tablasBase: ["Unidad", "Proyecto", "Operador", "HistoricoDisponibilidadUnidad", "GastoVehicular", "Checklist"],
+    tablasBase: ["Unidad", "Proyecto", "Operador", "HistoricoDisponibilidadUnidad", "GastoVehicular", "Checklist", "BitacoraUsoUnidad", "PosicionGPS"],
     campos: [
       // Máxima granularidad posible (1 fila = 1 unidad) — útil como eje X
       // para ver un campo "por unidad" en vez de agrupado/promediado, igual
@@ -208,12 +232,17 @@ export const BI_DATASETS: DatasetMeta[] = [
       },
       {
         id: "checklistDiarioHoy",
-        label: "Checklist diario de hoy",
+        label: "Checklist diario de hoy (se pide al cambiar de operador)",
         tipo: "texto",
+        // "Sin" = pendiente: hoy cambió de operador en Mi Turno y no hay diario.
+        // NULL (fuera de la gráfica) si hoy no se pidió y no se hizo.
         expr: `CASE WHEN u."estatus" = 'BAJA' THEN NULL
           WHEN EXISTS (SELECT 1 FROM "Checklist" ck WHERE ck."numeroEconomico" = u."numeroEconomico" AND ck."tipo" = 'DIARIO'
             AND ck."fecha" >= (date_trunc('day', NOW() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'UTC')
-          THEN 'Con checklist diario' ELSE 'Sin checklist diario' END`,
+          THEN 'Con checklist diario'
+          WHEN EXISTS (SELECT 1 FROM (${TOMAS_CON_CAMBIO}) c
+            WHERE c."inicio" >= (date_trunc('day', NOW() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'UTC')
+          THEN 'Sin checklist diario' END`,
         opciones: [{ valor: "Con checklist diario", label: "Con checklist diario" }, { valor: "Sin checklist diario", label: "Sin checklist diario" }],
       },
       {
@@ -229,7 +258,7 @@ export const BI_DATASETS: DatasetMeta[] = [
       },
       {
         id: "diarioPendienteSemana",
-        label: "Diarios pendientes esta semana (se movió sin diario)",
+        label: "Diarios pendientes esta semana (cambió de operador sin diario)",
         tipo: "texto",
         expr: `CASE WHEN u."estatus" = 'BAJA' THEN NULL
           WHEN EXISTS (${DIAS_SIN_DIARIO_SEMANA}) THEN 'Con diarios pendientes' ELSE 'Al corriente' END`,
@@ -246,6 +275,26 @@ export const BI_DATASETS: DatasetMeta[] = [
         label: "Fechas de diarios pendientes esta semana",
         tipo: "texto",
         expr: `(SELECT string_agg(to_char(x.dia, 'DD/MM'), ', ' ORDER BY x.dia) FROM (${DIAS_SIN_DIARIO_SEMANA}) x)`,
+      },
+      {
+        id: "movimientoSinTurnoSemana",
+        label: "Movimiento sin turno esta semana (se movió ≥ 1 km sin nadie en Mi Turno)",
+        tipo: "texto",
+        expr: `CASE WHEN u."estatus" = 'BAJA' THEN NULL
+          WHEN EXISTS (${DIAS_MOVIMIENTO_SIN_TURNO_SEMANA}) THEN 'Con movimiento sin turno' ELSE 'Sin alerta' END`,
+        opciones: [{ valor: "Con movimiento sin turno", label: "Con movimiento sin turno" }, { valor: "Sin alerta", label: "Sin alerta" }],
+      },
+      {
+        id: "diasMovimientoSinTurnoSemana",
+        label: "N° de días con movimiento sin turno esta semana",
+        tipo: "numero",
+        expr: `CASE WHEN u."estatus" = 'BAJA' THEN NULL ELSE (SELECT COUNT(*) FROM (${DIAS_MOVIMIENTO_SIN_TURNO_SEMANA}) x)::int END`,
+      },
+      {
+        id: "fechasMovimientoSinTurnoSemana",
+        label: "Fechas con movimiento sin turno esta semana",
+        tipo: "texto",
+        expr: `(SELECT string_agg(to_char(x.dia, 'DD/MM'), ', ' ORDER BY x.dia) FROM (${DIAS_MOVIMIENTO_SIN_TURNO_SEMANA}) x)`,
       },
       {
         id: "motivoIndisponibilidad",
@@ -1141,9 +1190,9 @@ export const BI_COMBINACIONES_SUGERIDAS: CombinacionGuardable[] = [
   { label: "Unidades por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "proyecto", agregacion: "conteo", tipoGrafica: "barras" },
   { label: "Checklists diarios de hoy (realizados vs. pendientes)", dataset: "unidades", ejeX: "checklistDiarioHoy", ejeY: "checklistDiarioHoy", agregacion: "conteo", tipoGrafica: "pie" },
   { label: "Checklists semanales de esta semana (realizados vs. pendientes)", dataset: "unidades", ejeX: "checklistSemanal", ejeY: "checklistSemanal", agregacion: "conteo", tipoGrafica: "pie" },
-  { label: "Unidades sin checklist diario hoy por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "proyecto", agregacion: "conteo", tipoGrafica: "barras", filtros: [{ campoId: "checklistDiarioHoy", valores: ["Sin checklist diario"] }] },
+  { label: "Diarios pendientes hoy por proyecto (cambio de operador)", dataset: "unidades", ejeX: "proyecto", ejeY: "proyecto", agregacion: "conteo", tipoGrafica: "barras", filtros: [{ campoId: "checklistDiarioHoy", valores: ["Sin checklist diario"] }] },
   { label: "Unidades sin checklist semanal esta semana por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "proyecto", agregacion: "conteo", tipoGrafica: "barras", filtros: [{ campoId: "checklistSemanal", valores: ["Sin checklist semanal"] }] },
-  { label: "Unidades sin checklist diario hoy (lista)", dataset: "unidades", ejeX: "numeroEconomico", ejeY: "numeroEconomico", agregacion: "conteo", tipoGrafica: "barras", vistaPreferida: "tabla", filtros: [{ campoId: "checklistDiarioHoy", valores: ["Sin checklist diario"] }] },
+  { label: "Diarios pendientes hoy por cambio de operador (lista)", dataset: "unidades", ejeX: "numeroEconomico", ejeY: "numeroEconomico", agregacion: "conteo", tipoGrafica: "barras", vistaPreferida: "tabla", filtros: [{ campoId: "checklistDiarioHoy", valores: ["Sin checklist diario"] }] },
   { label: "Unidades sin checklist semanal esta semana (lista)", dataset: "unidades", ejeX: "numeroEconomico", ejeY: "numeroEconomico", agregacion: "conteo", tipoGrafica: "barras", vistaPreferida: "tabla", filtros: [{ campoId: "checklistSemanal", valores: ["Sin checklist semanal"] }] },
   { label: "SLA de disponibilidad por proyecto", dataset: "unidades", ejeX: "proyecto", ejeY: "slaDisponibilidad", agregacion: "promedio", tipoGrafica: "barras" },
   { label: "SLA de disponibilidad por unidad", dataset: "unidades", ejeX: "numeroEconomico", ejeY: "slaDisponibilidad", agregacion: "promedio", tipoGrafica: "puntos", orden: "valor_asc" },

@@ -6,9 +6,15 @@ import { prisma } from "@/lib/prisma";
 import { tienePermisoModulo, puedeLiberarUnidadAjena } from "@/lib/permisos";
 import { proyectosPermitidosParaModulo } from "@/lib/proyectos-usuario";
 import { resolverIdentidadTurno as resolverIdentidad } from "@/lib/identidad-turno";
+import { requiereDiarioAlTomar } from "@/lib/diario-al-tomar";
 import type { TipoVehiculo } from "@/generated/prisma/enums";
 
-export type ResultadoTurno = { ok: boolean; error?: string };
+export type ResultadoTurno = {
+  ok: boolean;
+  error?: string;
+  /** Solo tomarUnidad: la unidad cambió de operador y aún no tiene checklist diario hoy — hay que llenarlo. */
+  requiereDiario?: boolean;
+};
 
 /** Abre una nueva sesión de uso para la unidad indicada.
  *  Si ya se tiene una sesión abierta con otra unidad, la cierra primero.
@@ -31,9 +37,10 @@ export async function tomarUnidad(numeroEconomico: string): Promise<ResultadoTur
   }
 
   const ahora = new Date();
+  let requiereDiario: boolean;
 
   try {
-    await prisma.$transaction(async (tx) => {
+    requiereDiario = await prisma.$transaction(async (tx) => {
       // Nadie más debe tenerla tomada ahora mismo — una unidad es un objeto
       // físico, solo una persona puede tenerla a la vez (ver también el índice
       // único parcial en la migración, que blinda esto ante condiciones de carrera).
@@ -45,6 +52,21 @@ export async function tomarUnidad(numeroEconomico: string): Promise<ResultadoTur
         throw new Error(`Esta unidad ya está tomada por ${yaOcupada.operador?.nombre ?? yaOcupada.usuario?.nombre ?? "otra persona"}.`);
       }
 
+      // Checklist diario (regla dic-2026): se pide si la toma anterior de la unidad
+      // fue de otra persona y aún no hay diario hoy — mismo «hoy» de México que
+      // diasConCambioDeOperador (checklist-turno.ts), que lo mide en el reporte.
+      const anterior = await tx.bitacoraUsoUnidad.findFirst({
+        where: { numeroEconomico },
+        orderBy: { inicio: "desc" },
+        select: { operadorId: true, usuarioId: true },
+      });
+      const [{ hay: diarioHoy }] = await tx.$queryRaw<{ hay: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1 FROM "Checklist"
+          WHERE "numeroEconomico" = ${numeroEconomico} AND "tipo" = 'DIARIO'
+            AND (("fecha" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Mexico_City')::date = (NOW() AT TIME ZONE 'America/Mexico_City')::date
+        ) AS hay`;
+
       // Cerrar cualquier sesión abierta propia
       await tx.bitacoraUsoUnidad.updateMany({
         where: { ...identidad, fin: null },
@@ -55,6 +77,8 @@ export async function tomarUnidad(numeroEconomico: string): Promise<ResultadoTur
       await tx.bitacoraUsoUnidad.create({
         data: { ...identidad, numeroEconomico, inicio: ahora },
       });
+
+      return requiereDiarioAlTomar(identidad, anterior, diarioHoy);
     });
   } catch (e) {
     if (e instanceof Error && e.message.startsWith("Esta unidad ya está tomada")) return { ok: false, error: e.message };
@@ -71,7 +95,7 @@ export async function tomarUnidad(numeroEconomico: string): Promise<ResultadoTur
   }
 
   revalidatePath("/operador/turno");
-  return { ok: true };
+  return { ok: true, requiereDiario };
 }
 
 /** Cierra la sesión de uso activa propia (libera la unidad). */
