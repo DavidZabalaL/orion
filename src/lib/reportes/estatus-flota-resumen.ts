@@ -16,6 +16,7 @@ import { ESTATUS_GASTO_LABEL, LABEL_MOTIVO } from "@/lib/reportes/estatus-flota-
 import { CATEGORIA_GASTO_LABEL } from "@/lib/categorias-gasto";
 import { NOMBRE_MES } from "@/lib/sla-disponibilidad-tipos";
 import { ZONA_HORARIA_MX } from "@/lib/timezone";
+import { inicioDelDiaMx } from "@/lib/bi/ventana-reporte";
 import { fmtMoney } from "@/lib/formato";
 
 export const SIN_PROYECTO = "Sin proyecto";
@@ -72,6 +73,17 @@ export function mesesCompletos(hasta: Date): { actual: RangoMes; anterior: Rango
     return { etiqueta: etiquetaMes(desde), desde, hasta: finDe(mes) };
   };
   return { actual: rango(ultimo), anterior: rango(ultimo - 1) };
+}
+
+/**
+ * Año e inicio del mes en curso y del año de `hasta` según su fecha en México (UTC-6 fijo):
+ * el corte del último día del mes (23:59:59.999 MX = 05:59Z del día siguiente) sigue en ese
+ * mes y ese año. Los límites quedan en Date.UTC, como los meses completos (gastos de solo fecha).
+ */
+export function mesYAnioDeCorte(hasta: Date): { anio: number; mes: number; inicioMes: Date; inicioAnio: Date } {
+  const dia = inicioDelDiaMx(hasta); // 06:00Z de la fecha de México: sus campos UTC son esa fecha
+  const anio = dia.getUTCFullYear();
+  return { anio, mes: dia.getUTCMonth() + 1, inicioMes: new Date(Date.UTC(anio, dia.getUTCMonth(), 1)), inicioAnio: new Date(Date.UTC(anio, 0, 1)) };
 }
 
 /** Suma por partida, solo montos > 0, de mayor a menor (mismo criterio que gastoPorCategoria). */

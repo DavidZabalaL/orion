@@ -11,7 +11,9 @@ import {
   cumplimientoSemanal,
   detalleDias,
   estadoAlCorte,
+  etiquetaMes,
   fmtDiaHoraMx,
+  mesYAnioDeCorte,
   mesesCompletos,
   notasCuadre,
   porCategoria,
@@ -60,6 +62,19 @@ const enero = mesesCompletos(d("2027-01-10T12:00Z"));
 assert.deepEqual([enero.actual.etiqueta, enero.anterior.etiqueta], ["diciembre 2026", "noviembre 2026"]);
 assert.equal(enero.actual.hasta.toISOString(), "2026-12-31T23:59:59.999Z");
 assert.deepEqual([mesesCompletos(d("2027-02-01T00:00Z")).actual.etiqueta, mesesCompletos(d("2027-02-01T00:00Z")).anterior.etiqueta], ["enero 2027", "diciembre 2026"]);
+
+// Mes en curso y año por la fecha de México de `hasta`: el corte de fin de mes (05:59Z del día siguiente) no salta de mes ni de año.
+const finNov = mesYAnioDeCorte(d("2026-12-01T05:59:59.999Z"));
+assert.deepEqual([etiquetaMes(finNov.inicioMes), finNov.mes, finNov.anio], ["noviembre 2026", 11, 2026]);
+assert.equal(finNov.inicioMes.toISOString(), "2026-11-01T00:00:00.000Z");
+const finAnio = mesYAnioDeCorte(d("2027-01-01T05:59:59.999Z"));
+assert.deepEqual([finAnio.anio, finAnio.mes, etiquetaMes(finAnio.inicioMes)], [2026, 12, "diciembre 2026"]);
+assert.equal(finAnio.inicioAnio.toISOString(), "2026-01-01T00:00:00.000Z");
+assert.equal(etiquetaMes(mesYAnioDeCorte(d("2026-12-01T06:00Z")).inicioMes), "diciembre 2026"); // 00:00 MX del 1-dic
+assert.equal(mesYAnioDeCorte(d("2026-12-14T05:59:59.999Z")).mes, 12);
+// …y mes contra mes da lo mismo que antes en esos cortes.
+const cortesFin = [mesesCompletos(d("2026-12-01T05:59:59.999Z")), mesesCompletos(d("2027-01-01T05:59:59.999Z"))];
+assert.deepEqual(cortesFin.map((m) => [m.actual.etiqueta, m.anterior.etiqueta]), [["noviembre 2026", "octubre 2026"], ["diciembre 2026", "noviembre 2026"]]);
 
 // Gasto por partida: suma, quita ≤ 0 y ordena de mayor a menor.
 assert.deepEqual(porCategoria([
