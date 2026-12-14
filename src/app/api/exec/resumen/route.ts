@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireExecKey } from "@/lib/exec-auth";
+import { diasConCambioDeOperador } from "@/lib/checklist-turno";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest) {
       gastosMantenimientoSinPago,
       segurosPorVencer,
       gastoTagMes,
-      checklistsUltimos7d,
+      unidadesActivas,
       huecosGpsAbiertos,
     ] = await Promise.all([
       prisma.unidad.groupBy({ by: ["estatus"], _count: { _all: true } }),
@@ -52,10 +53,7 @@ export async function GET(req: NextRequest) {
         take: 20,
       }),
       prisma.tag.aggregate({ where: { fecha: { gte: inicioMes } }, _sum: { monto: true }, _count: { _all: true } }),
-      prisma.checklist.findMany({
-        where: { tipo: "DIARIO", fecha: { gte: hace7dias } },
-        select: { numeroEconomico: true, fecha: true },
-      }),
+      prisma.unidad.findMany({ where: { estatus: "ACTIVO" }, select: { numeroEconomico: true } }),
       prisma.huecoSenalGPS.findMany({
         where: { timestampFin: null },
         select: { id: true, numeroEconomico: true, timestampInicio: true },
@@ -64,12 +62,12 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
-    // % de días-unidad con checklist diario capturado en los últimos 7 días,
-    // sobre el universo de unidades activas (mismo criterio que el módulo I —
-    // Auditoría diaria usa para medir cumplimiento).
-    const diasConChecklistPorUnidad = new Set(checklistsUltimos7d.map((c) => `${c.numeroEconomico}-${c.fecha.toISOString().slice(0, 10)}`)).size;
-    const cumplimientoChecklist = totalUnidadesActivas > 0
-      ? Math.round((diasConChecklistPorUnidad / (totalUnidadesActivas * 7)) * 1000) / 10
+    // % de días con cambio de operador en Mi Turno (últimos 7 días) que tuvieron
+    // checklist diario: desde dic-2026 el diario solo se pide al cambiar de
+    // operador — mismo criterio que el reporte de Estatus de flota.
+    const cambiosOperador = await diasConCambioDeOperador(unidadesActivas.map((u) => u.numeroEconomico), hace7dias, new Date());
+    const cumplimientoChecklist = cambiosOperador.length > 0
+      ? Math.round((cambiosOperador.filter((c) => c.conDiario).length / cambiosOperador.length) * 1000) / 10
       : 0;
 
     return NextResponse.json({
