@@ -225,8 +225,11 @@ export async function guardarVistaDashboard(input: {
   widgets: WidgetDashboardBI[];
   rolesPrioritarios?: string[];
   proyectosPrioritarios?: string[];
+  /** "Mis reportes": basta con ver Dashboards; solo su creador la ve y la edita. */
+  privada?: boolean;
 }): Promise<ResultadoVistaDashboard> {
-  if (!(await tienePermisoModulo("M", "editar"))) {
+  const privada = input.privada === true;
+  if (!(await tienePermisoModulo("M", privada ? "ver" : "editar"))) {
     return { ok: false, error: "No tienes permiso para guardar vistas de dashboard." };
   }
 
@@ -253,9 +256,13 @@ export async function guardarVistaDashboard(input: {
     if (input.id) {
       const existente = await prisma.vistaDashboardBI.findUnique({
         where: { id: input.id },
-        select: { creadoPorId: true, rolesPrioritarios: true },
+        select: { creadoPorId: true, rolesPrioritarios: true, privada: true },
       });
       if (!existente) return { ok: false, error: "La vista ya no existe." };
+      // La privacidad no se cambia al editar: una vista personal solo la toca su dueño.
+      if (existente.privada !== privada || (existente.privada && existente.creadoPorId !== usuarioId)) {
+        return { ok: false, error: "La vista ya no existe." };
+      }
       if (existente.creadoPorId !== usuarioId && !esGlobal) {
         return { ok: false, error: "Solo quien creó esta vista o un Administrador puede editarla." };
       }
@@ -269,13 +276,14 @@ export async function guardarVistaDashboard(input: {
       return { ok: true, id: actualizada.id };
     }
 
-    const rolesPrioritarios = esGlobal ? rolesPrioritariosSolicitados : [];
+    const rolesPrioritarios = esGlobal && !privada ? rolesPrioritariosSolicitados : [];
     const creada = await prisma.vistaDashboardBI.create({
       data: {
         nombre,
         widgets,
         rolesPrioritarios,
-        proyectosPrioritarios,
+        proyectosPrioritarios: privada ? [] : proyectosPrioritarios,
+        privada,
         creadoPorId: usuarioId,
       },
     });
@@ -288,14 +296,16 @@ export async function guardarVistaDashboard(input: {
 }
 
 export async function eliminarVistaDashboard(id: string): Promise<ResultadoVistaDashboard> {
-  if (!(await tienePermisoModulo("M", "editar"))) {
-    return { ok: false, error: "No tienes permiso para eliminar vistas de dashboard." };
-  }
   if (!id) return { ok: false, error: "Vista inválida." };
 
   const session = await auth();
-  const existente = await prisma.vistaDashboardBI.findUnique({ where: { id }, select: { creadoPorId: true } });
-  if (!existente) return { ok: false, error: "La vista ya no existe." };
+  const existente = await prisma.vistaDashboardBI.findUnique({ where: { id }, select: { creadoPorId: true, privada: true } });
+  if (!existente || (existente.privada && existente.creadoPorId !== session?.user?.id)) {
+    return { ok: false, error: "La vista ya no existe." };
+  }
+  if (!(await tienePermisoModulo("M", existente.privada ? "ver" : "editar"))) {
+    return { ok: false, error: "No tienes permiso para eliminar vistas de dashboard." };
+  }
   if (existente.creadoPorId !== session?.user?.id && !(await esRolGlobal())) {
     return { ok: false, error: "Solo quien creó esta vista o un Administrador puede eliminarla." };
   }
@@ -519,7 +529,7 @@ export async function guardarProgramacionEstatusFlota(input: {
   const rawIds = input.vistaDashboardIds ?? (input.vistaDashboardId ? [input.vistaDashboardId] : []);
   const vistasValidas = rawIds.length > 0
     ? await prisma.vistaDashboardBI.findMany({
-        where: { id: { in: rawIds } },
+        where: { id: { in: rawIds }, privada: false },
         select: { id: true },
       })
     : [];

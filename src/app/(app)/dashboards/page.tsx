@@ -23,11 +23,14 @@ export default async function DashboardsPage({
   const { tab, generar, programado } = await searchParams;
 
   const proyectosPermitidos = await proyectosPermitidosParaModulo("M");
-  const [vistasDb, puedeEditar, proyectosDisponibles, metricas, reportesEstatusFlota, rolesDb, session, asignados, comparacionesDb, unidadesDisponibles] = await Promise.all([
-    prisma.vistaDashboardBI.findMany({
-      orderBy: { createdAt: "asc" },
-      select: { id: true, nombre: true, widgets: true, rolesPrioritarios: true, proyectosPrioritarios: true },
-    }),
+  const session = await auth();
+  const selectVista = { id: true, nombre: true, widgets: true, rolesPrioritarios: true, proyectosPrioritarios: true } as const;
+  const [vistasDb, misVistasDb, puedeEditar, proyectosDisponibles, metricas, reportesEstatusFlota, rolesDb, asignados, comparacionesDb, unidadesDisponibles] = await Promise.all([
+    prisma.vistaDashboardBI.findMany({ where: { privada: false }, orderBy: { createdAt: "asc" }, select: selectVista }),
+    // "Mis reportes": cada quien ve solo las suyas (sin sesión válida, ninguna).
+    session?.user?.id
+      ? prisma.vistaDashboardBI.findMany({ where: { privada: true, creadoPorId: session.user.id }, orderBy: { createdAt: "asc" }, select: selectVista })
+      : Promise.resolve([]),
     tienePermisoModulo("M", "editar"),
     prisma.proyecto.findMany({
       where: proyectosPermitidos === null ? undefined : { id: { in: proyectosPermitidos } },
@@ -37,7 +40,6 @@ export default async function DashboardsPage({
     prisma.metricaBI.findMany({ where: { activo: true }, orderBy: { nombre: "asc" } }),
     prisma.reporteProgramado.findMany({ where: { tipo: "estatus_flota" }, orderBy: { createdAt: "asc" } }),
     prisma.rol.findMany({ select: { id: true, nombre: true }, orderBy: { nombre: "asc" } }),
-    auth(),
     obtenerProyectosAsignados(),
     prisma.comparacionGuardada.findMany({ orderBy: { nombre: "asc" }, select: { id: true, nombre: true, config: true, creadoPorId: true } }),
     // Paso «¿De quién?» del Asistente: mismo alcance que proyectosDisponibles.
@@ -114,13 +116,15 @@ export default async function DashboardsPage({
     return calcularScore(b) - calcularScore(a);
   });
 
-  const vistas: VistaDashboard[] = vistasOrdenadas.map((v) => ({
+  const aVistaDashboard = (v: (typeof vistasDb)[number]): VistaDashboard => ({
     id: v.id,
     nombre: v.nombre,
     widgets: v.widgets as unknown as WidgetDashboardBI[],
     rolesPrioritarios: v.rolesPrioritarios ?? [],
     proyectosPrioritarios: v.proyectosPrioritarios ?? [],
-  }));
+  });
+  const vistas = vistasOrdenadas.map(aVistaDashboard);
+  const misVistas = misVistasDb.map(aVistaDashboard);
 
   // `config` se validó contra el catálogo al guardarse y se revalida en el servidor al ejecutar.
   const comparaciones = comparacionesDb.map((c) => ({ ...c, config: c.config as unknown as ConfigComparador }));
@@ -136,11 +140,12 @@ export default async function DashboardsPage({
   return (
     <DashboardsUnificado
       vistas={vistas}
+      misVistas={misVistas}
       puedeEditar={puedeEditar}
       proyectosDisponibles={proyectosDisponibles}
       rolesDisponibles={rolesDb}
       metricasDisponibles={metricasDisponibles}
-      tabInicial={tab === "propios" || tab === "explorador" || tab === "comparador" ? tab : "asistente"}
+      tabInicial={tab === "propios" || tab === "explorador" || tab === "comparador" || tab === "mis-reportes" ? tab : "asistente"}
       configuracionesEstatusFlota={configuracionesEstatusFlota}
       abrirEstatusFlota={generar === "estatus-flota"}
       programadoEstatusFlota={generar === "estatus-flota" ? programado : undefined}

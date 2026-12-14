@@ -196,7 +196,7 @@ export async function calcularVistasDashboardReporte(
   if (validIds.length === 0) return [];
 
   const vistas = await prisma.vistaDashboardBI.findMany({
-    where: { id: { in: validIds } },
+    where: { id: { in: validIds }, privada: false },
     select: { id: true, nombre: true, widgets: true },
   });
   const vistasMap = new Map(vistas.map((v) => [v.id, v]));

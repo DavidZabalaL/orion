@@ -1192,6 +1192,8 @@ model VistaDashboardBI {
   widgets               Json
   rolesPrioritarios     String[] @default([])
   proyectosPrioritarios String[] @default([])
+  /// "Mis reportes": solo la ve quien la creó; no se ofrece en envíos programados.
+  privada               Boolean  @default(false)
   creadoPorId           String?
   creadoPor             Usuario? @relation(fields: [creadoPorId], references: [id])
   createdAt             DateTime @default(now())

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Sigma, LayoutGrid, Compass, CalendarClock, MailCheck, GitCompareArrows, Wand2 } from "lucide-react";
+import { Sigma, LayoutGrid, Compass, CalendarClock, MailCheck, GitCompareArrows, UserRound, Wand2 } from "lucide-react";
 import { BiDashboardEditor, type VistaDashboard } from "@/components/bi/bi-dashboard-editor";
 import { BiExplorer, type MetricaDisponible } from "@/components/bi/bi-explorer";
 import { Comparador } from "@/components/bi/comparador";
@@ -17,6 +17,7 @@ import type { ConfigEstatusFlotaProgramado } from "@/app/(app)/dashboards/action
 const TABS = [
   { id: "asistente", label: "Arma tu tabla", icon: Wand2 },
   { id: "propios", label: "Mis dashboards", icon: LayoutGrid },
+  { id: "mis-reportes", label: "Mis reportes", icon: UserRound },
   { id: "explorador", label: "Explorador libre", icon: Compass },
   { id: "comparador", label: "Comparador", icon: GitCompareArrows },
 ] as const;
@@ -25,6 +26,7 @@ type TabId = (typeof TABS)[number]["id"];
 const DESCRIPCION_TAB: Record<TabId, string> = {
   asistente: "Elige de quién, contra qué y qué periodo; Orión arma la tabla.",
   propios: "Guarda tus propias vistas con las combinaciones que más uses.",
+  "mis-reportes": "Tus reportes personales: solo tú los ves y los editas.",
   explorador: "Combina cualquier dimensión con cualquier métrica, pregunta en lenguaje natural, o pide un resumen automático.",
   comparador: "Compara varias métricas entre 2 y 4 periodos, en total o desglosadas por proyecto o unidad.",
 };
@@ -37,6 +39,7 @@ const DESCRIPCION_TAB: Record<TabId, string> = {
  */
 export function DashboardsUnificado({
   vistas,
+  misVistas,
   puedeEditar,
   proyectosDisponibles,
   rolesDisponibles = [],
@@ -50,6 +53,8 @@ export function DashboardsUnificado({
   vistasAsistente,
 }: {
   vistas: VistaDashboard[];
+  /** Vistas privadas del usuario actual (pestaña "Mis reportes"). */
+  misVistas: VistaDashboard[];
   puedeEditar: boolean;
   proyectosDisponibles: ProyectoDisponible[];
   rolesDisponibles?: { id: string; nombre: string }[];
@@ -138,6 +143,7 @@ export function DashboardsUnificado({
             rolesDisponibles={rolesDisponibles}
           />
         )}
+        {tab === "mis-reportes" && <BiDashboardEditor vistas={misVistas} puedeEditar personal proyectosDisponibles={proyectosDisponibles} />}
         {tab === "explorador" && <BiExplorer proyectosDisponibles={proyectosDisponibles} metricasDisponibles={metricasDisponibles} />}
         {tab === "comparador" && (
           <Comparador proyectosDisponibles={proyectosDisponibles} metricasDisponibles={metricasDisponibles} comparacionesGuardadas={comparacionesGuardadas} puedeEditar={puedeEditar} />

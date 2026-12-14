@@ -58,11 +58,14 @@ export function BiDashboardEditor({
   puedeEditar,
   proyectosDisponibles,
   rolesDisponibles = [],
+  personal = false,
 }: {
   vistas: VistaDashboard[];
   puedeEditar: boolean;
   proyectosDisponibles: ProyectoDisponible[];
   rolesDisponibles?: { id: string; nombre: string }[];
+  /** "Mis reportes": guarda vistas privadas y oculta la prioridad por rol/proyecto. */
+  personal?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -135,6 +138,7 @@ export function BiDashboardEditor({
         widgets,
         rolesPrioritarios,
         proyectosPrioritarios,
+        privada: personal,
       });
       if (res.ok) {
         setMensaje({ tipo: "ok", texto: "Vista guardada." });
@@ -156,6 +160,7 @@ export function BiDashboardEditor({
         widgets,
         rolesPrioritarios,
         proyectosPrioritarios,
+        privada: personal,
       });
       if (res.ok && res.id) {
         setNombreDuplicado(null);
@@ -434,7 +439,7 @@ export function BiDashboardEditor({
               <input value={nombreVista} onChange={(e) => setNombreVista(e.target.value)} placeholder="Nombre de la vista" style={{ ...fieldStyle, width: "100%" }} />
             </div>
 
-            <div className="flex flex-col gap-3 rounded-lg p-3" style={{ background: "var(--field-bg)", border: "1px solid var(--field-border)" }}>
+            {!personal && <div className="flex flex-col gap-3 rounded-lg p-3" style={{ background: "var(--field-bg)", border: "1px solid var(--field-border)" }}>
               <div>
                 <span style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--sidebar-text-active)", display: "block" }}>
                   Prioridad de visualización
@@ -497,7 +502,7 @@ export function BiDashboardEditor({
                   })}
                 </div>
               </div>
-            </div>
+            </div>}
 
             <div className="flex flex-col gap-2">
               <button
