@@ -66,23 +66,34 @@ export const ORDEN_SECCIONES_DEFAULT: SeccionReporteId[] = [
 
 const SET_SECCIONES_VALIDAS = new Set<string>(ORDEN_SECCIONES_DEFAULT);
 
+/** Ids de antes de dic-2026 que siguen en configuraciones guardadas → su sección actual. */
+const SECCION_RENOMBRADA: Record<string, SeccionReporteId> = { resumen: "disponibilidad", disponibilidadGasto: "presupuestoPartidas", gpsSinReporte: "gpsSinMovimiento" };
+
 /**
  * Sanea un orden guardado/recibido de fuentes no confiables (JSON en BD,
- * input de un server action): descarta ids desconocidos y agrega al final,
- * en su posición default, cualquier sección válida que falte — así una
- * sección nueva agregada después nunca desaparece silenciosamente de un
- * reporte con un orden guardado viejo.
+ * input de un server action): traduce ids viejos, descarta los desconocidos y
+ * mete cada sección válida que falte justo después de la que la precede en el
+ * orden por default — así una sección nueva aparece en su lugar (ej. el
+ * resumen breve arriba) y nunca desaparece de un reporte con un orden viejo.
  */
 export function sanearOrdenSecciones(orden: unknown): SeccionReporteId[] {
-  const recibido = Array.isArray(orden) ? orden.filter((id): id is SeccionReporteId => typeof id === "string" && SET_SECCIONES_VALIDAS.has(id)) : [];
-  const sinDuplicados = Array.from(new Set(recibido));
-  const faltantes = ORDEN_SECCIONES_DEFAULT.filter((id) => !sinDuplicados.includes(id));
-  return [...sinDuplicados, ...faltantes];
+  const recibido = Array.isArray(orden)
+    ? orden.map((id) => (typeof id === "string" ? SECCION_RENOMBRADA[id] ?? id : id)).filter((id): id is SeccionReporteId => typeof id === "string" && SET_SECCIONES_VALIDAS.has(id))
+    : [];
+  const resultado = Array.from(new Set(recibido));
+  ORDEN_SECCIONES_DEFAULT.forEach((id, i) => {
+    if (resultado.includes(id)) return;
+    const previa = ORDEN_SECCIONES_DEFAULT.slice(0, i).reverse().find((p) => resultado.includes(p));
+    resultado.splice(previa ? resultado.indexOf(previa) + 1 : 0, 0, id);
+  });
+  return resultado;
 }
 
-/** Secciones que quien configura el reporte deshabilitó — sanea igual que el orden (JSON de BD / input de server action). */
+/** Secciones que quien configura el reporte deshabilitó — sanea igual que el orden (JSON de BD / input de server action). gpsSinReporte no se traduce: ocultarla no debe ocultar la lista fusionada de sin movimiento. */
 export function sanearSeccionesOcultas(ocultas: unknown): SeccionReporteId[] {
-  return Array.isArray(ocultas) ? ORDEN_SECCIONES_DEFAULT.filter((id) => ocultas.includes(id)) : [];
+  if (!Array.isArray(ocultas)) return [];
+  const traducidas = ocultas.map((id) => (id === "gpsSinReporte" ? id : typeof id === "string" ? SECCION_RENOMBRADA[id] ?? id : id));
+  return ORDEN_SECCIONES_DEFAULT.filter((id) => traducidas.includes(id));
 }
 
 /** Orden final a pintar: el orden guardado sin las secciones deshabilitadas. */

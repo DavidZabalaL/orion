@@ -15,7 +15,7 @@ export type ConfigReporteGenerado = {
   ordenSecciones: SeccionReporteId[];
   seccionesOcultas: SeccionReporteId[];
   incluirGeneral: boolean;
-  /** Proyectos que cubre el bloque General (null = toda la flota). El agente de IA se limita a este alcance. */
+  /** Alcance del agente de IA: con bloque General, los proyectos permitidos de quien creó el reporte (null = toda la flota); sin él, solo los proyectos desglosados. */
   alcanceProyectoIds: string[] | null;
 };
 

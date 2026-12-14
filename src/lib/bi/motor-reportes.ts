@@ -98,7 +98,9 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
       // Si la foto no se guarda, el correo sale igual (sin liga, con aviso) y el error queda en la ejecución.
       let liga: string | null = null;
       try {
-        const { token } = await crearReporteGenerado({ datos, config, reporteProgramadoId: reporte.id, creadoPorId: null });
+        // Un reintento del mismo envío reutiliza la foto de ese corte en vez de duplicarla en los históricos.
+        const previa = await prisma.reporteGenerado.findFirst({ where: { reporteProgramadoId: reporte.id, hasta: datos.hasta }, select: { token: true } });
+        const { token } = previa ?? (await crearReporteGenerado({ datos, config, reporteProgramadoId: reporte.id, creadoPorId: null }));
         liga = ligaReporteEnLinea(token);
       } catch (e) {
         avisoFoto = ` Sin liga al reporte en línea: no se guardó la foto (${e instanceof Error ? e.message : String(e)}).`;
