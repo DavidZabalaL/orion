@@ -240,18 +240,6 @@ export type EstatusFlota = {
   totalChecklists: number;
   /** Checklists (cualquier tipo) capturados por día en promedio, en unidades de este alcance, dentro de [desde, hasta]. */
   checklistsPromedioDiario: number;
-  /** Total de unidades activas que registraron movimiento en GPS (>= 1 km) en el periodo [desde, hasta]. */
-  unidadesMovieron: number;
-  /** Igual que los campos semanales de abajo, pero con checklists diarios. */
-  unidadesConChecklistDiario: number;
-  unidadesConChecklistDiarioTotal: number;
-  pctChecklistDiario: number | null;
-  /** Unidades que registraron movimiento Y completaron al menos un checklist semanal en el periodo [desde, hasta]. */
-  unidadesConChecklistSemanal: number;
-  /** Total de unidades con al menos un checklist semanal registrado en [desde, hasta] (incluyendo estáticas). */
-  unidadesConChecklistSemanalTotal: number;
-  /** Porcentaje de cumplimiento de checklists semanales respecto a las unidades que se movieron (0-100, o null si ninguna se movió). */
-  pctChecklistSemanal: number | null;
   /** Siniestros registrados en el periodo [desde, hasta]. */
   siniestrosPeriodo: number;
   /** Siniestros acumulados en el año de `hasta` (1 de enero a `hasta`). */
@@ -274,8 +262,6 @@ export type EstatusFlota = {
   checklistsPendientes: ChecklistsPorTipo;
   /** Unidades (no BAJA) con al menos un checklist de ese tipo en el periodo. */
   checklistsRealizados: ChecklistsPorTipo;
-  /** @deprecated Siempre vacío: las sin reporte van en `gpsSinMovimiento` (su conteo, en `cuadre.gpsSinReporte`). Se borra al integrar. */
-  gpsSinReporte: UnidadReporteItem[];
   /** Unidades (no BAJA) sin movimiento GPS (< 1 km) en el periodo, incluidas las que no reportaron; el detalle dice cuál es el caso. */
   gpsSinMovimiento: UnidadReporteItem[];
 
@@ -287,9 +273,9 @@ export type EstatusFlota = {
   cuadre: CuadreUnidades;
   presupuestoPorPartida: PresupuestoPartidaReporte[];
   ocSinPagar: OcSinPagarReporte;
-  /** Base = días en que la unidad cambió de operador en Mi Turno (ver src/lib/checklist-turno.ts). Reemplaza unidadesConChecklistDiario/pctChecklistDiario. */
+  /** Base = días en que la unidad cambió de operador en Mi Turno (ver src/lib/checklist-turno.ts). */
   checklistDiario: { diasConCambio: number; diasConDiario: number; pct: number | null };
-  /** Base = unidades disponibles al corte. Reemplaza unidadesConChecklistSemanal/pctChecklistSemanal. */
+  /** Base = unidades disponibles al corte. */
   checklistSemanal: { disponibles: number; conSemanal: number; pct: number | null };
   /** Alerta: unidades con días de movimiento GPS (≥ 1 km) sin nadie con la unidad tomada en Mi Turno; `detalle` lista los días. */
   movimientoSinTurno: UnidadReporteItem[];
@@ -691,14 +677,6 @@ export async function calcularEstatusFlota({
       .map((p) => p.numeroEconomico)
   );
   const unidadesMovieron = economicosMovidos.size;
-  // Cumplimiento por tipo contra las unidades que se movieron; si ninguna se movió, cuenta todas las que lo hicieron.
-  const cumplimiento = (tipo: "DIARIO" | "SEMANAL") => {
-    const con = new Set(checklistsPorUnidadRaw.filter((c) => c.tipo === tipo).map((c) => c.numeroEconomico));
-    const enMovidas = unidadesMovieron > 0 ? [...economicosMovidos].filter((e) => con.has(e)).length : con.size;
-    return { total: con.size, enMovidas, pct: unidadesMovieron > 0 ? Math.round((enMovidas / unidadesMovieron) * 100) : null };
-  };
-  const cumpleDiario = cumplimiento("DIARIO");
-  const cumpleSemanal = cumplimiento("SEMANAL");
 
   const itemUnidad = (numeroEconomico: string, detalle: string): UnidadReporteItem => {
     const info = infoPorEconomico.get(numeroEconomico);
@@ -880,13 +858,6 @@ export async function calcularEstatusFlota({
     gastoPorCategoriaAnio,
     totalChecklists,
     checklistsPromedioDiario,
-    unidadesMovieron,
-    unidadesConChecklistDiario: cumpleDiario.enMovidas,
-    unidadesConChecklistDiarioTotal: cumpleDiario.total,
-    pctChecklistDiario: cumpleDiario.pct,
-    unidadesConChecklistSemanal: cumpleSemanal.enMovidas,
-    unidadesConChecklistSemanalTotal: cumpleSemanal.total,
-    pctChecklistSemanal: cumpleSemanal.pct,
     siniestrosPeriodo: siniestrosPeriodoRaw.length,
     siniestrosAcumuladoAnio: siniestrosAnioCount,
     siniestrosDetalle,
@@ -898,7 +869,6 @@ export async function calcularEstatusFlota({
     camposExtra,
     checklistsPendientes,
     checklistsRealizados,
-    gpsSinReporte: [],
     gpsSinMovimiento,
     resumenTexto: armarResumenTexto({
       cuadre: conteosCuadre,

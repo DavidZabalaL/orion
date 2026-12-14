@@ -119,8 +119,7 @@ export function contextoDelReporte(r: Pick<ReporteEnLinea, "desde" | "hasta" | "
     recalculado: r.recalculado,
     alcanceProyectoIds: r.config.alcanceProyectoIds,
     bloques,
-    // Los indicadores del dashboard no viajan en la foto.
-    secciones: seccionesVisibles(r.config.ordenSecciones, r.config.seccionesOcultas).filter((s) => s !== "indicadoresDashboard"),
+    secciones: seccionesVisibles(r.config.ordenSecciones, r.config.seccionesOcultas),
   };
 }
 
@@ -138,8 +137,6 @@ const unidades = (xs: UnidadReporteItem[]) => lista(xs.map((u) => ({ numeroEcono
 /** Una sección de un bloque, solo con campos sin datos personales (fuera textos libres: descripciones y detalle del motivo). null = la sección no viene en la foto. */
 export function vistaSeccion(seccion: SeccionReporteId, b: EstatusFlota): Record<string, unknown> | null {
   switch (seccion) {
-    case "indicadoresDashboard":
-      return null;
     case "resumenBreve":
       return { resumen: b.resumenTexto };
     case "tablaProyectos":
@@ -276,7 +273,7 @@ export function vistaSeccion(seccion: SeccionReporteId, b: EstatusFlota): Record
     case "movimientoSinTurno":
       return unidades(b.movimientoSinTurno);
     case "gpsSinMovimiento":
-      return { unidadesQueSeMovieron: b.unidadesMovieron, sinMovimiento: unidades(b.gpsSinMovimiento), sinReporteGps: unidades(b.gpsSinReporte) };
+      return { seMovieron: b.cuadre.gpsMovieron, sinMovimiento: b.cuadre.gpsSinMovimiento, sinReporteGps: b.cuadre.gpsSinReporte, unidades: unidades(b.gpsSinMovimiento) };
     case "datosAdicionales":
       return {
         datos: b.camposExtra

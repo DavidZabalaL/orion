@@ -172,7 +172,7 @@ function tablaWidgetVista(w: Extract<WidgetReporte, { tipo: "tabla" }>): string 
     </div>`;
 }
 
-/** Bloque con una vista de "Mis dashboards" elegida al configurar el reporte — mismo contenido que PaginaVistaDashboard del PDF. */
+/** Bloque con una vista de "Mis dashboards" elegida al configurar el reporte (solo en el correo: la foto de /r/[token] no las guarda). */
 function bloqueVistaDashboard(vista: VistaDashboardReporte): string {
   const kpis = vista.widgets.filter((w): w is Extract<WidgetReporte, { tipo: "kpi" }> => w.tipo === "kpi");
   const filasKpi = Array.from({ length: Math.ceil(kpis.length / 3) })

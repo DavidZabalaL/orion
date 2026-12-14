@@ -265,9 +265,6 @@ type Contenido = { resumen: ReactNode; contenido: ReactNode } | null;
 
 /** Un renderizador por sección (mismo id que el configurador). null = no se pinta (p. ej. sin datos adicionales elegidos). */
 const SECCIONES: Record<SeccionReporteId, (d: EstatusFlota, anclas: Map<string, string>) => Contenido> = {
-  // Las fotos no guardan los KPIs del dashboard abierto al generar el reporte.
-  indicadoresDashboard: () => null,
-
   resumenBreve: (d) => ({
     resumen: d.resumenTexto[0] ?? "Sin resumen para este periodo.",
     contenido:
@@ -669,8 +666,7 @@ const SECCIONES: Record<SeccionReporteId, (d: EstatusFlota, anclas: Map<string, 
             ]}
             total={{ n: c.activas, etiqueta: "activas" }}
           />
-          <TablaUnidades etiqueta="Sin movimiento (menos de 1 km)" filas={d.gpsSinMovimiento} columnaDetalle="Recorrido" vacio="Todas las unidades que reportaron GPS se movieron." />
-          <TablaUnidades etiqueta="Sin reporte GPS en el periodo" filas={d.gpsSinReporte} columnaDetalle="Último reporte" vacio="Todas las unidades reportaron GPS en el periodo." />
+          <TablaUnidades etiqueta="Sin movimiento (menos de 1 km) o sin reporte GPS" filas={d.gpsSinMovimiento} columnaDetalle="Recorrido o último reporte" vacio="Todas las unidades activas se movieron en el periodo." />
         </>
       ),
     };

@@ -6,7 +6,6 @@
  * orden que se ve en pantalla.
  */
 export type SeccionReporteId =
-  | "indicadoresDashboard"
   | "resumenBreve"
   | "tablaProyectos"
   | "disponibilidad"
@@ -25,7 +24,6 @@ export type SeccionReporteId =
   | "datosAdicionales";
 
 export const SECCION_REPORTE_LABEL: Record<SeccionReporteId, string> = {
-  indicadoresDashboard: "Indicadores del dashboard actual",
   resumenBreve: "Resumen breve",
   tablaProyectos: "Por proyecto (unidades, SLA, gasto por partida y presupuesto)",
   disponibilidad: "Disponibilidad (SLA del periodo y unidades al corte, con su cuadre)",
@@ -45,7 +43,6 @@ export const SECCION_REPORTE_LABEL: Record<SeccionReporteId, string> = {
 };
 
 export const ORDEN_SECCIONES_DEFAULT: SeccionReporteId[] = [
-  "indicadoresDashboard",
   "resumenBreve",
   "tablaProyectos",
   "disponibilidad",

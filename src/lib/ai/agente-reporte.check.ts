@@ -124,13 +124,6 @@ function bloque(proyectoLabel: string): EstatusFlota {
     gastoPorCategoriaAnio: [],
     totalChecklists: 5,
     checklistsPromedioDiario: 0.4,
-    unidadesMovieron: 2,
-    unidadesConChecklistDiario: 1,
-    unidadesConChecklistDiarioTotal: 1,
-    pctChecklistDiario: 50,
-    unidadesConChecklistSemanal: 1,
-    unidadesConChecklistSemanalTotal: 1,
-    pctChecklistSemanal: 50,
     siniestrosPeriodo: 1,
     siniestrosAcumuladoAnio: 2,
     siniestrosDetalle: [{ id: "s1", folio: "SIN-1", numeroEconomico: "TAM-03", vehiculo: null, proyecto: "Tampico", fecha: periodo.desde, tipo: "COLISION", estatus: "ABIERTO", costo: 12000, descripcion: `Choque; manejaba ${NOMBRE}` }],
@@ -147,7 +140,6 @@ function bloque(proyectoLabel: string): EstatusFlota {
     ],
     checklistsPendientes: { diarios: [unidad], semanales: [] },
     checklistsRealizados: { diarios: [], semanales: [unidad] },
-    gpsSinReporte: [],
     gpsSinMovimiento: [unidad],
     resumenTexto: ["3 unidades activas"],
     filasProyecto: [],
@@ -175,7 +167,7 @@ function bloque(proyectoLabel: string): EstatusFlota {
     datos: { ...periodo, general: bloque("General"), porProyecto: [bloque("Tampico")] },
   });
   assert.deepEqual([...ctx.bloques.keys()], ["Tampico"]); // sin General si la página no lo muestra
-  assert.ok(!ctx.secciones.includes("siniestros") && !ctx.secciones.includes("indicadoresDashboard"));
+  assert.ok(!ctx.secciones.includes("siniestros"));
   assert.equal(leerDatosDelReporte({ secciones: ["siniestros"] }, ctx).ok, false);
   assert.equal(leerDatosDelReporte({ secciones: ["disponibilidad"], bloque: "General" }, ctx).ok, false);
   const lectura = leerDatosDelReporte({ secciones: ["disponibilidad", "presupuestoPartidas"], bloque: "" }, ctx);

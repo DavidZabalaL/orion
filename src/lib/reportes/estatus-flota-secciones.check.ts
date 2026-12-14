@@ -11,7 +11,7 @@ const propio = sanearOrdenSecciones(["siniestros", "resumen", "inventada"]);
 assert.equal(propio.length, ORDEN_SECCIONES_DEFAULT.length);
 assert.ok(propio.indexOf("siniestros") < propio.indexOf("disponibilidad"));
 assert.equal(propio[propio.indexOf("siniestros") + 1], "ocSinPagar");
-assert.equal(propio[0], "indicadoresDashboard");
+assert.equal(propio[0], "resumenBreve"); // indicadoresDashboard ya no existe: se descarta de los órdenes guardados
 assert.deepEqual(sanearOrdenSecciones(null), ORDEN_SECCIONES_DEFAULT);
 
 // Ocultas: los ids viejos se traducen, salvo gpsSinReporte (no debe ocultar la lista fusionada).

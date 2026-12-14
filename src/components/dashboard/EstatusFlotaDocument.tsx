@@ -1,6 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { formatearValorBI, formatearCeldaBI } from "@/lib/bi/formato-valor";
-import type { VistaDashboardReporte, WidgetReporte } from "@/lib/reportes/vista-dashboard-reporte";
+import { formatearValorBI } from "@/lib/bi/formato-valor";
 import { Document, Page, Text, View, StyleSheet, Image } from "@react-pdf/renderer";
 import { CATEGORIA_GASTO_LABEL } from "@/lib/categorias-gasto";
 import {
@@ -527,24 +526,6 @@ function ListaProximosServicios({ datos }: { datos: EstatusFlota }) {
   );
 }
 
-/**
- * Los mismos indicadores que muestra el widget "Contador" del dashboard
- * (título + valor tal cual se ve en pantalla) — se pasan solo para la página
- * "General" cuando el reporte se genera desde el dashboard (ver
- * EstatusFlotaModal), para que el PDF nunca diga un número distinto al que
- * la persona tenía enfrente al pedirlo. En el envío automático programado no
- * hay dashboard abierto, así que esta sección simplemente no aparece.
- */
-export type IndicadorDashboard = { title: string; value: string };
-
-function TarjetaIndicadorDashboard({ indicador }: { indicador: IndicadorDashboard }) {
-  return (
-    <Tarjeta titulo={indicador.title}>
-      <Text style={styles.kpiValor}>{indicador.value}</Text>
-    </Tarjeta>
-  );
-}
-
 /** Lista simple de unidades (checklists / GPS) — misma tabla que tablaUnidades del correo. */
 function TablaUnidades({ titulo, filas, columnaDetalle, vacio, colorTitulo }: { titulo: string; filas: UnidadReporteItem[]; columnaDetalle: string; vacio: string; colorTitulo?: string }) {
   return (
@@ -676,15 +657,7 @@ function TablaApoyosComprasFinanzas({ datos }: { datos: EstatusFlota }) {
 }
 
 /** Una página del reporte para un alcance específico (general, selección combinada, o un proyecto individual). */
-function PaginaEstatus({
-  datos,
-  indicadoresDashboard,
-  ordenSecciones = ORDEN_SECCIONES_DEFAULT,
-}: {
-  datos: EstatusFlota;
-  indicadoresDashboard?: IndicadorDashboard[];
-  ordenSecciones?: SeccionReporteId[];
-}) {
+function PaginaEstatus({ datos, ordenSecciones = ORDEN_SECCIONES_DEFAULT }: { datos: EstatusFlota; ordenSecciones?: SeccionReporteId[] }) {
   const c = datos.cuadre;
 
   // Un renderer por sección — permite que quien configura el reporte
@@ -694,22 +667,6 @@ function PaginaEstatus({
   // página /r/[token]: un solo % de disponibilidad (el SLA del periodo), rojo
   // solo si se excede el presupuesto y gris para las no disponibles.
   const seccionesDisponibles: Record<SeccionReporteId, () => React.ReactNode> = {
-    // Sin presupuesto ni SLA/disponibilidad del dashboard: el reporte trae los suyos, del periodo (nunca dos % que no cuadran).
-    indicadoresDashboard: () => {
-      const kpisEfectivos = (indicadoresDashboard ?? []).filter((ind) => !/presupuesto|sla|disponib/i.test(ind.title));
-      if (kpisEfectivos.length === 0) return null;
-      return (
-        <>
-          {enGrupos(kpisEfectivos, TARJETAS_POR_FILA).map((grupo, i) => (
-            <View key={`dash-${i}`} style={styles.fila} wrap={false}>
-              {grupo.map((ind) => (
-                <TarjetaIndicadorDashboard key={ind.title} indicador={ind} />
-              ))}
-            </View>
-          ))}
-        </>
-      );
-    },
 
     resumenBreve: () =>
       datos.resumenTexto.length === 0 ? null : (
@@ -818,8 +775,7 @@ function PaginaEstatus({
         <Text style={{ ...styles.kpiCaption, marginTop: 0, marginBottom: 8 }}>
           GPS del periodo: {c.gpsMovieron} se movieron + {c.gpsSinMovimiento} sin movimiento + {c.gpsSinReporte} sin reporte = {c.activas} unidades activas.
         </Text>
-        <TablaUnidades titulo="UNIDADES SIN MOVIMIENTO GPS (MENOS DE 1 KM)" filas={datos.gpsSinMovimiento} columnaDetalle="RECORRIDO" vacio="Todas las unidades que reportaron GPS se movieron." />
-        <TablaUnidades titulo="UNIDADES SIN REPORTE GPS EN EL PERIODO" filas={datos.gpsSinReporte} columnaDetalle="ÚLTIMO REPORTE" vacio="Todas las unidades reportaron GPS en el periodo." />
+        <TablaUnidades titulo="UNIDADES SIN MOVIMIENTO GPS (MENOS DE 1 KM) O SIN REPORTE" filas={datos.gpsSinMovimiento} columnaDetalle="RECORRIDO O ÚLTIMO REPORTE" vacio="Todas las unidades activas se movieron en el periodo." />
       </>
     ),
 
@@ -919,119 +875,6 @@ function PaginaEstatus({
   );
 }
 
-/** Ancho útil (pt) de una gráfica en la página A4 horizontal: 842 − 2×24 de margen − 2×8 de la tarjeta. React-pdf necesita el alto explícito de la imagen; sale de su proporción real. */
-const ANCHO_GRAFICA_PDF = 778;
-/** Alto máximo (pt) para que la gráfica + su título quepan en una página (595 − márgenes, encabezado y pie): un bloque wrap={false} más alto que la página descuadra el resto del documento. */
-const ALTO_MAX_GRAFICA_PDF = 470;
-
-function tamanoGraficaPdf(ancho: number, alto: number): { width: number; height: number; alignSelf: "center" } {
-  const altoAncho = (ANCHO_GRAFICA_PDF * alto) / ancho;
-  return altoAncho <= ALTO_MAX_GRAFICA_PDF
-    ? { width: ANCHO_GRAFICA_PDF, height: altoAncho, alignSelf: "center" }
-    : { width: (ALTO_MAX_GRAFICA_PDF * ancho) / alto, height: ALTO_MAX_GRAFICA_PDF, alignSelf: "center" };
-}
-
-/** Tabla de un widget de la vista de dashboard incluida en el reporte. */
-function TablaWidgetVista({ widget }: { widget: Extract<WidgetReporte, { tipo: "tabla" }> }) {
-  return (
-    <View {...BLOQUE} wrap={widget.filas.length > 15}>
-      <Text style={styles.seccionTitulo}>{widget.titulo.toUpperCase()}</Text>
-      <View style={styles.tablaContenedor}>
-        <View style={styles.tablaHeaderFila} fixed>
-          {widget.columnas.map((c, i) => (
-            <Text key={i} style={{ ...styles.tablaCeldaHeader, flex: 1, paddingHorizontal: 4, textAlign: c.numerica ? "right" : "left" }}>{c.label.toUpperCase()}</Text>
-          ))}
-        </View>
-        {widget.filas.length === 0 ? (
-          <View style={styles.tablaFila}>
-            <Text style={{ ...styles.tablaCeldaTexto, color: SLATE, fontStyle: "italic" }}>Sin registros.</Text>
-          </View>
-        ) : (
-          widget.filas.map((fila, i) => (
-            <View key={i} style={styles.tablaFila} wrap={false}>
-              {fila.map((v, j) => (
-                <Text
-                  key={j}
-                  style={{
-                    ...styles.tablaCeldaTexto,
-                    flex: 1,
-                    paddingHorizontal: 4,
-                    textAlign: widget.columnas[j]?.numerica ? "right" : "left",
-                    ...(widget.colores[i]?.[j] ? { color: widget.colores[i][j] as string, fontWeight: "bold" } : {}),
-                  }}
-                >
-                  {formatearCeldaBI(v, widget.columnas[j]?.numerica ? "numero" : "texto", widget.columnas[j]?.sufijo)}
-                </Text>
-              ))}
-            </View>
-          ))
-        )}
-      </View>
-      {widget.totalFilas > widget.filas.length && (
-        <Text style={{ ...styles.kpiCaption, marginTop: 4 }}>Se muestran {widget.filas.length} de {widget.totalFilas} registros — el detalle completo está en el dashboard.</Text>
-      )}
-    </View>
-  );
-}
-
-/** Página con la vista de "Mis dashboards" elegida al generar el reporte — sus KPIs y tablas, en el orden de la cuadrícula. */
-function PaginaVistaDashboard({ vista }: { vista: VistaDashboardReporte }) {
-  const kpis = vista.widgets.filter((w): w is Extract<WidgetReporte, { tipo: "kpi" }> => w.tipo === "kpi");
-  const resto = vista.widgets.filter((w) => w.tipo !== "kpi");
-  return (
-    <Page size="A4" orientation="landscape" style={styles.page}>
-      <View style={styles.headerCard}>
-        <View>
-          <Text style={styles.headerTitulo}>{vista.nombre}</Text>
-          <Text style={styles.headerSubtitulo}>DASHBOARD · CIFRAS AL {fmtFechaPdf(new Date()).toUpperCase()}</Text>
-        </View>
-        {/* eslint-disable-next-line jsx-a11y/alt-text -- Image de @react-pdf/renderer, no <img> de HTML; no acepta `alt`. */}
-        <Image src={KABAT_LOGO_DATA_URI} style={styles.headerLogo} />
-      </View>
-
-      {enGrupos(kpis, TARJETAS_POR_FILA).map((grupo, i) => (
-        <View key={`kpi-${i}`} style={styles.fila} wrap={false}>
-          {grupo.map((k, j) => (
-            <Tarjeta key={j} titulo={k.titulo}>
-              <Text style={k.color ? { ...styles.kpiValor, color: k.color } : styles.kpiValor}>{formatearValorBI(k.valor, k.sufijo)}</Text>
-              <Text style={styles.kpiCaption}>{k.detalle}</Text>
-            </Tarjeta>
-          ))}
-          {grupo.length < TARJETAS_POR_FILA && Array.from({ length: TARJETAS_POR_FILA - grupo.length }).map((_, j) => (
-            <View key={`kpi-hueco-${j}`} style={{ flex: 1 }} />
-          ))}
-        </View>
-      ))}
-
-      {resto.map((w, i) =>
-        w.tipo === "tabla" ? (
-          <TablaWidgetVista key={i} widget={w} />
-        ) : w.tipo === "grafica" ? (
-          <View key={i} style={{ marginBottom: 14 }} wrap={false}>
-            <Text style={styles.seccionTitulo}>{w.titulo.toUpperCase()}</Text>
-            {/* Sin `flex: 1` de styles.tarjeta: en una columna colapsa la tarjeta a alto 0 y la imagen no se ve. */}
-            <View style={{ backgroundColor: "#ffffff", borderRadius: 8, borderWidth: 1, borderColor: BORDER, padding: 8 }}>
-              {/* eslint-disable-next-line jsx-a11y/alt-text -- Image de @react-pdf/renderer, no <img> de HTML; no acepta `alt`. */}
-              <Image src={`data:image/png;base64,${w.png}`} style={tamanoGraficaPdf(w.ancho, w.alto)} />
-            </View>
-            {w.nota && <Text style={{ ...styles.kpiCaption, marginTop: 4 }}>{w.nota}</Text>}
-          </View>
-        ) : w.tipo === "nota" ? (
-          <View key={i} style={{ marginBottom: 14 }} wrap={false}>
-            <Text style={styles.seccionTitulo}>{w.titulo.toUpperCase()}</Text>
-            <Text style={styles.listaVacio}>{w.texto}</Text>
-          </View>
-        ) : null
-      )}
-
-      <View style={styles.footer} fixed>
-        <Text style={styles.footerText}>Orión · Control Vehicular — Grupo Kabat</Text>
-        <Text style={styles.footerText} render={({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}`} />
-      </View>
-    </Page>
-  );
-}
-
 /**
  * Documento PDF del reporte "Estatus semanal de flota" — una página por
  * alcance: primero el resumen general (todos los proyectos permitidos, si se
@@ -1040,32 +883,18 @@ function PaginaVistaDashboard({ vista }: { vista: VistaDashboardReporte }) {
  */
 export function EstatusFlotaDocument({
   datos,
-  indicadoresDashboard,
   ordenSecciones,
   incluirGeneral = true,
-  vistaDashboard,
-  vistasDashboard,
 }: {
   datos: EstatusFlotaReporte;
-  indicadoresDashboard?: IndicadorDashboard[];
-  /** Vista guardada de "Mis dashboards" elegida en el modal (compatibilidad con un solo dashboard). */
-  vistaDashboard?: VistaDashboardReporte | null;
-  /** Vistas guardadas de "Mis dashboards" elegidas en el modal — van como páginas iniciales. */
-  vistasDashboard?: VistaDashboardReporte[] | null;
   /** Orden en que se muestran las secciones — ver EstatusFlotaModal. Sin especificar, usa ORDEN_SECCIONES_DEFAULT. */
   ordenSecciones?: SeccionReporteId[];
   /** Alcance completo de la plataforma (o de todo lo permitido al usuario) — independiente de qué proyectos se hayan seleccionado para desglosar. Se sigue calculando siempre (ver calcularEstatusFlotaReporte); esto solo decide si se incluye en el documento. */
   incluirGeneral?: boolean;
 }) {
-  const listaVistas = vistasDashboard ?? (vistaDashboard ? [vistaDashboard] : []);
   return (
     <Document>
-      {listaVistas.map((vista) => (
-        <PaginaVistaDashboard key={vista.id} vista={vista} />
-      ))}
-      {/* Los indicadores del dashboard actual solo aplican al alcance general —
-          es el mismo alcance que se ve al abrir "Mis dashboards". */}
-      {incluirGeneral && <PaginaEstatus datos={datos.general} indicadoresDashboard={indicadoresDashboard} ordenSecciones={ordenSecciones} />}
+      {incluirGeneral && <PaginaEstatus datos={datos.general} ordenSecciones={ordenSecciones} />}
       {datos.porProyecto.map((p, i) => (
         <PaginaEstatus key={i} datos={p} ordenSecciones={ordenSecciones} />
       ))}
