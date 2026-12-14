@@ -8,9 +8,9 @@ import { consumirCuotaUsuario } from "@/lib/limite-intentos";
 import { logActivity } from "@/lib/activity";
 import { proyectosPermitidosParaModulo } from "@/lib/proyectos-usuario";
 import { calcularEstatusFlotaReporte, type EstatusFlotaReporte } from "@/lib/reportes/estatus-flota";
-import { generarEstatusFlotaHtml } from "@/lib/reportes/estatus-flota-html";
-import { calcularVistasDashboardReporte, adjuntosGraficas, type VistaDashboardReporte } from "@/lib/reportes/vista-dashboard-reporte";
-import type { IndicadorDashboard } from "@/components/dashboard/EstatusFlotaDocument";
+import { generarEstatusFlotaHtml, ligaReporteEnLinea } from "@/lib/reportes/estatus-flota-html";
+import { crearReporteGenerado, nuevoTokenReporte, type ConfigReporteGenerado } from "@/lib/reportes/reporte-generado";
+import { calcularVistasDashboardReporte, adjuntosGraficas } from "@/lib/reportes/vista-dashboard-reporte";
 import { sanearOrdenSecciones, sanearSeccionesOcultas, seccionesVisibles, type SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
 import type { CampoExtraSeleccionado } from "@/lib/reportes/campos-extra-tipos";
 import { enviarReporteEstatusFlotaHtml } from "@/lib/email";
@@ -325,12 +325,10 @@ export async function eliminarVistaDashboard(id: string): Promise<ResultadoVista
 }
 
 // ───────────────────────── Estatus semanal de flota ─────────────────────────
-// SLA/disponibilidad/estatus/motivos/gastos — descarga y envío inmediato o
-// programado desde el Dashboard (ver EstatusFlotaModal). No es un módulo
-// aparte: se administra desde aquí, aunque por debajo reutiliza el mismo
-// ReporteProgramado/motor de reportes que /reportes/generador.
-
-export type ResultadoSimple = { ok: boolean; error?: string };
+// SLA/disponibilidad/estatus/motivos/gastos — reporte en línea (/r/[token]) y
+// envío inmediato o programado desde el Dashboard (ver EstatusFlotaModal). No
+// es un módulo aparte: se administra desde aquí, aunque por debajo reutiliza
+// el mismo ReporteProgramado/motor de reportes que /reportes/generador.
 
 /**
  * Alcance completo permitido para el usuario actual (módulo M) — si está
@@ -348,91 +346,138 @@ async function validarSeleccion(proyectoIdsSolicitados: string[], permitidos: st
   return proyectoIdsSolicitados.filter((id) => permitidos.includes(id));
 }
 
-async function calcularReporteConAlcance(input: { proyectoIds: string[]; desde: string; hasta: string; camposExtra?: CampoExtraSeleccionado[] }): Promise<EstatusFlotaReporte> {
-  const permitidos = await alcanceGeneralPermitido();
-  const seleccionValidada = await validarSeleccion(input.proyectoIds, permitidos);
-  return calcularEstatusFlotaReporte({
-    proyectoIdsPermitidos: permitidos,
-    proyectoIdsSeleccionados: seleccionValidada,
-    desde: parseFechaLocalMx(input.desde)!,
-    hasta: finDelDiaMx(input.hasta)!,
-    camposExtraSeleccionados: (input.camposExtra ?? []).slice(0, MAX_CAMPOS_EXTRA),
-  });
-}
-
-export type ResultadoDatosEstatusFlota =
-  | { ok: true; datos: EstatusFlotaReporte; vistaDashboard: VistaDashboardReporte | null; vistasDashboard: VistaDashboardReporte[] }
-  | { ok: false; error: string };
-
-/** Datos del reporte para armar el PDF en el cliente ("Descargar PDF"). */
-export async function obtenerDatosEstatusFlota(input: {
+/** Configuración del modal que comparten «Enviar ahora» y «Generar reporte». */
+type EntradaEstatusFlota = {
   proyectoIds: string[];
   desde: string;
   hasta: string;
   camposExtra?: CampoExtraSeleccionado[];
-  /** Vista guardada de "Mis dashboards" a incluir (compatibilidad). */
-  vistaDashboardId?: string | null;
-  /** Vistas guardadas de "Mis dashboards" a incluir — ver vista-dashboard-reporte.ts. */
-  vistaDashboardIds?: string[];
-}): Promise<ResultadoDatosEstatusFlota> {
-  if (!(await tienePermisoModulo("M"))) return { ok: false, error: "No tienes permiso para generar este reporte." };
-  try {
-    const ids = input.vistaDashboardIds ?? (input.vistaDashboardId ? [input.vistaDashboardId] : []);
-    const [datos, vistasDashboard] = await Promise.all([
-      calcularReporteConAlcance(input),
-      calcularVistasDashboardReporte(ids, await alcanceGeneralPermitido()),
-    ]);
-    return {
-      ok: true,
-      datos: JSON.parse(JSON.stringify(datos)),
-      vistaDashboard: vistasDashboard[0] ? JSON.parse(JSON.stringify(vistasDashboard[0])) : null,
-      vistasDashboard: JSON.parse(JSON.stringify(vistasDashboard)),
-    };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "No se pudo calcular el reporte." };
-  }
-}
-
-/** "Enviar por correo ahora" — genera el PDF server-side y lo envía de inmediato, sin pasar por la programación. */
-export async function enviarEstatusFlotaAhora(input: {
-  proyectoIds: string[];
-  desde: string;
-  hasta: string;
-  destinatarios: string[];
-  camposExtra?: CampoExtraSeleccionado[];
-  /** Indicadores tal cual se ven en "Mis dashboards" al momento de pedir el envío — ver EstatusFlotaModal. Ausente en el envío automático programado (no hay dashboard abierto). */
-  indicadoresDashboard?: IndicadorDashboard[];
   /** Orden de secciones elegido en el modal — ver estatus-flota-secciones.ts. */
   ordenSecciones?: SeccionReporteId[];
   /** Secciones deshabilitadas en el modal — no se pintan. */
   seccionesOcultas?: SeccionReporteId[];
   /** Incluir el bloque de alcance global (todo lo permitido, no solo los proyectos seleccionados) — default true. */
   incluirGeneral?: boolean;
-  /** Vista guardada de "Mis dashboards" a incluir (compatibilidad). */
-  vistaDashboardId?: string | null;
-  /** Vistas guardadas de "Mis dashboards" a incluir — ver vista-dashboard-reporte.ts. */
-  vistaDashboardIds?: string[];
-}): Promise<ResultadoSimple> {
+  /** Nombre que muestra la página del reporte en línea (el de la programación, si se abrió una). */
+  nombre?: string;
+};
+
+/** `seleccion`: los proyectos pedidos ya filtrados con validarSeleccion. */
+async function calcularReporteConAlcance(input: EntradaEstatusFlota, permitidos: string[] | null, seleccion: string[]): Promise<EstatusFlotaReporte> {
+  const desde = parseFechaLocalMx(input.desde);
+  const hasta = finDelDiaMx(input.hasta);
+  if (!desde || !hasta) throw new Error("Fechas inválidas.");
+  return calcularEstatusFlotaReporte({
+    proyectoIdsPermitidos: permitidos,
+    proyectoIdsSeleccionados: seleccion,
+    desde,
+    hasta,
+    camposExtraSeleccionados: (input.camposExtra ?? []).slice(0, MAX_CAMPOS_EXTRA),
+  });
+}
+
+/** Cómo se pinta la foto en /r/[token]; el agente de IA se limita a `alcanceProyectoIds`. */
+function configFoto(input: EntradaEstatusFlota, permitidos: string[] | null, seleccion: string[]): ConfigReporteGenerado {
+  const incluirGeneral = input.incluirGeneral ?? true;
+  return {
+    nombre: input.nombre?.trim().slice(0, 120) || "Estatus de flota",
+    ordenSecciones: sanearOrdenSecciones(input.ordenSecciones),
+    seccionesOcultas: sanearSeccionesOcultas(input.seccionesOcultas),
+    incluirGeneral,
+    // El agente de IA no ve más que el reporte: sin bloque general, solo los proyectos desglosados.
+    alcanceProyectoIds: incluirGeneral ? permitidos : seleccion,
+  };
+}
+
+/** «Generar reporte»: calcula con la configuración del modal y guarda la foto; el modal abre /r/[token] (la página trae el PDF). */
+export async function generarEstatusFlotaEnLinea(input: EntradaEstatusFlota): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
+  if (!(await tienePermisoModulo("M"))) return { ok: false, error: "No tienes permiso para generar este reporte." };
+  const session = await auth();
+  if (!session?.user?.id) return { ok: false, error: "Sesión no válida." };
+
+  try {
+    const permitidos = await alcanceGeneralPermitido();
+    const seleccion = await validarSeleccion(input.proyectoIds, permitidos);
+    const datos = await calcularReporteConAlcance(input, permitidos, seleccion);
+    const { token } = await crearReporteGenerado({ datos, config: configFoto(input, permitidos, seleccion), creadoPorId: session.user.id });
+    return { ok: true, token };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "No se pudo generar el reporte." };
+  }
+}
+
+/** "Enviar por correo ahora" — calcula, guarda la foto y envía de inmediato el correo corto con su liga, sin pasar por la programación. */
+export async function enviarEstatusFlotaAhora(
+  input: EntradaEstatusFlota & {
+    destinatarios: string[];
+    /** Programación abierta en el modal: la foto entra a sus históricos si es de quien envía. */
+    reporteProgramadoId?: string | null;
+    /** Vista guardada de "Mis dashboards" a incluir (compatibilidad). */
+    vistaDashboardId?: string | null;
+    /** Vistas guardadas de "Mis dashboards" a incluir — ver vista-dashboard-reporte.ts. */
+    vistaDashboardIds?: string[];
+  }
+): Promise<{ ok: true; aviso?: string } | { ok: false; error: string }> {
   if (!(await tienePermisoModulo("M"))) return { ok: false, error: "No tienes permiso para generar este reporte." };
   if (input.destinatarios.length === 0) return { ok: false, error: "Indica al menos un destinatario." };
 
   const session = await auth();
-  if (!session?.user?.id || !(await consumirCuotaUsuario("envio_correo", session.user.id, 5, 60_000))) {
+  const usuarioId = session?.user?.id;
+  if (!usuarioId || !(await consumirCuotaUsuario("envio_correo", usuarioId, 5, 60_000))) {
     return { ok: false, error: "Demasiados envíos de correo en poco tiempo. Espera un minuto e intenta de nuevo." };
   }
 
   try {
+    const permitidos = await alcanceGeneralPermitido();
+    const seleccion = await validarSeleccion(input.proyectoIds, permitidos);
     const ids = input.vistaDashboardIds ?? (input.vistaDashboardId ? [input.vistaDashboardId] : []);
-    const [datos, vistasDashboard] = await Promise.all([
-      calcularReporteConAlcance(input),
-      calcularVistasDashboardReporte(ids, await alcanceGeneralPermitido()),
-    ]);
-    const html = generarEstatusFlotaHtml(datos, input.indicadoresDashboard, seccionesVisibles(input.ordenSecciones, input.seccionesOcultas), input.incluirGeneral ?? true, vistasDashboard);
+    const [datos, vistasDashboard] = await Promise.all([calcularReporteConAlcance(input, permitidos, seleccion), calcularVistasDashboardReporte(ids, permitidos)]);
+    const config = configFoto(input, permitidos, seleccion);
+    // Si la foto no se guarda, el correo sale igual, sin liga y con aviso.
+    let liga: string | null = null;
+    try {
+      // Solo a los históricos de una programación propia: comparten liga y deben tener el mismo alcance de proyectos.
+      const propia = input.reporteProgramadoId
+        ? await prisma.reporteProgramado.findFirst({ where: { id: input.reporteProgramadoId, tipo: TIPO_ESTATUS_FLOTA, creadoPorId: usuarioId }, select: { id: true } })
+        : null;
+      const { token } = await crearReporteGenerado({ datos, config, reporteProgramadoId: propia?.id ?? null, creadoPorId: usuarioId });
+      liga = ligaReporteEnLinea(token);
+    } catch (e) {
+      console.error("[enviarEstatusFlotaAhora] no se guardó la foto del reporte:", e);
+    }
+    const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard);
     const envio = await enviarReporteEstatusFlotaHtml({ destinatarios: input.destinatarios, html, imagenesInline: adjuntosGraficas(vistasDashboard) });
     if (!envio.enviado) return { ok: false, error: envio.error ?? "No se pudo enviar el correo." };
-    return { ok: true };
+    return liga ? { ok: true } : { ok: true, aviso: "Correo enviado, pero sin liga al reporte en línea: no se pudo guardar." };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "No se pudo generar el reporte." };
+  }
+}
+
+/**
+ * «Generar enlace nuevo»: reemplaza el token de TODAS las fotos de una
+ * programación, así las ligas ya enviadas (o reenviadas fuera de la
+ * organización) dejan de abrir. Mismos permisos que editar la programación.
+ */
+export async function generarEnlaceNuevoReporte(reporteProgramadoId: string): Promise<{ ok: true; total: number } | { ok: false; error: string }> {
+  if (!reporteProgramadoId) return { ok: false, error: "Programación inválida." };
+  const session = await auth();
+  if (!(await tienePermisoModulo("M", "editar")) || !session?.user?.id) {
+    return { ok: false, error: "No tienes permiso para cambiar los enlaces de este reporte." };
+  }
+  const existente = await prisma.reporteProgramado.findUnique({ where: { id: reporteProgramadoId }, select: { creadoPorId: true, tipo: true } });
+  if (!existente || existente.tipo !== TIPO_ESTATUS_FLOTA) return { ok: false, error: "La programación ya no existe." };
+  if (existente.creadoPorId !== session.user.id && !(await esRolGlobal())) {
+    return { ok: false, error: "Solo quien creó esta programación o un Administrador puede cambiar sus enlaces." };
+  }
+
+  try {
+    const fotos = await prisma.reporteGenerado.findMany({ where: { reporteProgramadoId }, select: { id: true } });
+    await prisma.$transaction(fotos.map((f) => prisma.reporteGenerado.update({ where: { id: f.id }, data: { token: nuevoTokenReporte() } })));
+    await logActivity({ userId: session.user.id, modulo: "dashboards", accion: "update", entidad: "ReporteProgramado", entidadId: reporteProgramadoId, detalle: { enlacesNuevos: fotos.length } });
+    return { ok: true, total: fotos.length };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "No se pudo generar el enlace nuevo." };
   }
 }
 
