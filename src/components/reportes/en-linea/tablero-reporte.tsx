@@ -49,6 +49,7 @@ export function TableroReporte({ token, nombre, desde, hasta, creadoEn, recalcul
     ...datos.porProyecto.map((d, i) => ({ id: `proyecto-${i + 1}`, etiqueta: d.proyectoLabel, datos: d })),
   ];
   const bloquePorProyecto = Object.fromEntries(datos.porProyecto.map((d, i) => [d.proyectoLabel, `proyecto-${i + 1}`]));
+  const datosProyecto = Object.fromEntries(datos.porProyecto.map((d) => [d.proyectoLabel, d]));
   const hash = useSyncExternalStore(suscribirHash, leerHash, () => "");
   const activo = bloques.find((b) => b.id === hash) ?? bloques[0];
   const [chatAbierto, setChatAbierto] = useState(false);
@@ -152,7 +153,7 @@ export function TableroReporte({ token, nombre, desde, hasta, creadoEn, recalcul
                   )}
                 </div>
                 {/* key: cada bloque arranca con sus filtros, páginas y orden limpios. */}
-                <BloqueReporte key={activo.id} datos={activo.datos} secciones={secciones} tendencia={tendencia[activo.id === "general" ? "general" : activo.etiqueta] ?? []} token={token} bloquePorProyecto={bloquePorProyecto} />
+                <BloqueReporte key={activo.id} datos={activo.datos} secciones={secciones} tendencia={tendencia[activo.id === "general" ? "general" : activo.etiqueta] ?? []} token={token} bloquePorProyecto={bloquePorProyecto} datosProyecto={datosProyecto} />
               </>
             ) : (
               <EmptyState>Este reporte no incluye el resumen general ni proyectos.</EmptyState>
@@ -321,6 +322,11 @@ button.rl-hbar:hover{background:var(--row-hover)}
 .rl-hbar-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rl-hbar-t{height:8px;border-radius:4px;background:var(--chip);overflow:hidden}
 .rl-hbar-f{display:block;height:100%;border-radius:4px;background:var(--rl-gris)}
+.rl-hbar-n .rl-hbar-flecha{display:inline;vertical-align:-2px;margin-right:4px;color:var(--sidebar-text);transition:transform .15s}
+.rl-hbar[aria-expanded=true]{background:var(--sidebar-item-active)}
+.rl-hbar[aria-expanded=true] .rl-hbar-flecha{transform:rotate(90deg)}
+.rl-hbar-det{display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin:4px 0 10px 12px;padding:4px 0 4px 12px;border-left:2px solid var(--color-primary)}
+.rl-hbar-det>.rl-pila{align-self:stretch}
 .rl-hbar-v{font-weight:600;font-variant-numeric:tabular-nums;color:var(--sidebar-text-active)}
 .rl-ecuacion{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;font-size:var(--text-md);color:var(--field-text)}
 .rl-ecuacion>span{display:inline-flex;align-items:baseline;gap:6px}

@@ -295,24 +295,40 @@ type FilaMetrica = { proyecto: string; valor: string; corto: string; barra: Reac
 type PorProyecto = { cab: string; nota: string; filas: FilaMetrica[] };
 const ordenarFilas = (filas: FilaMetrica[]) => [...filas].sort((a, b) => b.orden - a.orden);
 
-/** Una cifra por proyecto, de mayor a menor `orden`; el proyecto con pestaña propia lleva a ella. */
-function PorProyectoMetrica({ filas, nota, bloquePorProyecto }: PorProyecto & { bloquePorProyecto: Record<string, string> }) {
+/** Una cifra por proyecto, de mayor a menor `orden`; el proyecto con datos propios se expande ahí mismo con su detalle. */
+function PorProyectoMetrica({ filas, nota, bloquePorProyecto, detalle }: PorProyecto & { bloquePorProyecto: Record<string, string>; detalle: (proyecto: string) => ReactNode }) {
+  const [abierto, setAbierto] = useState<string | null>(null);
   return (
     <Panel titulo="Por proyecto" sub={nota}>
       <div className="rl-hbars">
         {ordenarFilas(filas).map((f) => {
             const id = bloquePorProyecto[f.proyecto];
+            const expandido = abierto === f.proyecto;
             const cuerpo = (
               <>
-                <span className="rl-hbar-n">{f.proyecto}</span>
+                <span className="rl-hbar-n">
+                  {id && <ChevronRight size={14} aria-hidden className="rl-hbar-flecha" />}
+                  {f.proyecto}
+                </span>
                 <span>{f.barra}</span>
                 <span className="rl-hbar-v">{f.valor}</span>
               </>
             );
             return id ? (
-              <button key={f.proyecto} type="button" className="rl-hbar" onClick={() => irABloque(id)} aria-label={`${f.proyecto}: ${f.valor}. Abrir su pestaña`}>
-                {cuerpo}
-              </button>
+              <div key={f.proyecto}>
+                <button type="button" className="rl-hbar" aria-expanded={expandido} onClick={() => setAbierto(expandido ? null : f.proyecto)}>
+                  {cuerpo}
+                </button>
+                {expandido && (
+                  <div className="rl-hbar-det">
+                    {detalle(f.proyecto)}
+                    <button type="button" className="rl-btn" onClick={() => irABloque(id)}>
+                      Ver todo {f.proyecto}
+                      <ChevronRight size={14} aria-hidden />
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <div key={f.proyecto} className="rl-hbar">
                 {cuerpo}
@@ -325,13 +341,13 @@ function PorProyectoMetrica({ filas, nota, bloquePorProyecto }: PorProyecto & { 
 }
 
 /** Contenido de la ventana de una tarjeta: una pestaña por vista, sin desplazarse entre secciones. */
-function DetalleKpi({ pestanas }: { pestanas: { id: string; etiqueta: string; contenido: ReactNode }[] }) {
+function DetalleKpi({ pestanas, etiqueta = "Vista del detalle" }: { pestanas: { id: string; etiqueta: string; contenido: ReactNode }[]; etiqueta?: string }) {
   const [sel, setSel] = useState(pestanas[0]?.id ?? "");
   const actual = pestanas.find((p) => p.id === sel) ?? pestanas[0];
   if (!actual) return <Vacio>Sin detalle en este reporte.</Vacio>;
   return (
     <div className="rl-pila">
-      {pestanas.length > 1 && <Segmentos etiqueta="Vista del detalle" opciones={pestanas.map(({ id, etiqueta }) => ({ id, etiqueta }))} valor={actual.id} onChange={setSel} />}
+      {pestanas.length > 1 && <Segmentos etiqueta={etiqueta} opciones={pestanas.map(({ id, etiqueta }) => ({ id, etiqueta }))} valor={actual.id} onChange={setSel} />}
       <div key={actual.id}>{actual.contenido}</div>
     </div>
   );
@@ -385,7 +401,7 @@ function Kpi({ etiqueta, valor, accion, proyectos, children }: { etiqueta: strin
   );
 }
 
-function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: EstatusFlota; visibles: Set<SeccionReporteId>; previo: PuntoTendencia | null; conProyecto: boolean; bloquePorProyecto: Record<string, string> }) {
+function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyecto }: { d: EstatusFlota; visibles: Set<SeccionReporteId>; previo: PuntoTendencia | null; conProyecto: boolean; bloquePorProyecto: Record<string, string>; datosProyecto: Record<string, EstatusFlota> }) {
   const { abrir } = useTablero();
   // Cada tarjeta abre una ventana con pestañas: primero su cifra por proyecto, luego sus paneles completos
   // (partida, estatus, motivo…), solo los de secciones visibles.
@@ -396,12 +412,19 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: Esta
         titulo,
         <DetalleKpi
           pestanas={[
-            ...(conProyecto && porProyecto && porProyecto.filas.length > 0 ? [{ id: "proyecto", etiqueta: "Por proyecto", contenido: <PorProyectoMetrica {...porProyecto} bloquePorProyecto={bloquePorProyecto} /> }] : []),
+            ...(conProyecto && porProyecto && porProyecto.filas.length > 0 ? [{ id: "proyecto", etiqueta: "Por proyecto", contenido: <PorProyectoMetrica {...porProyecto} bloquePorProyecto={bloquePorProyecto} detalle={(proyecto) => detalleProyecto(proyecto, paneles)} /> }] : []),
             ...paneles.filter(([id]) => visibles.has(id)).map(([id, etiqueta, P], i) => ({ id: `${id}-${i}`, etiqueta, contenido: <P d={d} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} /> })),
           ]}
         />,
       ),
   });
+  // Al expandir un proyecto: las mismas vistas de la tarjeta, con los datos de ese proyecto.
+  const detalleProyecto = (proyecto: string, paneles: [SeccionReporteId, string, (p: PP) => ReactNode][]) => {
+    const dp = datosProyecto[proyecto];
+    if (!dp) return null;
+    const ps = paneles.filter(([id, , P]) => visibles.has(id) && P !== PanelPorProyecto);
+    return <DetalleKpi etiqueta={`Vista de ${proyecto}`} pestanas={ps.map(([id, etiqueta, P], i) => ({ id: `${id}-${i}`, etiqueta, contenido: <P d={dp} conProyecto={false} bloquePorProyecto={bloquePorProyecto} /> }))} />;
+  };
   const fp = d.filasProyecto;
   const maxGasto = Math.max(1, ...fp.map((f) => f.gastoTotal));
   const unidadesDe = new Map(fp.map((f) => [f.proyecto, f.totalUnidades]));
@@ -1472,12 +1495,12 @@ const PANELES: Record<SeccionReporteId, (p: PP) => ReactNode> = {
   datosAdicionales: PanelDatos,
 };
 
-export function BloqueReporte({ datos, secciones, tendencia, token, bloquePorProyecto }: { datos: EstatusFlota; secciones: SeccionReporteId[]; tendencia: PuntoTendencia[]; token: string; bloquePorProyecto: Record<string, string> }) {
+export function BloqueReporte({ datos, secciones, tendencia, token, bloquePorProyecto, datosProyecto }: { datos: EstatusFlota; secciones: SeccionReporteId[]; tendencia: PuntoTendencia[]; token: string; bloquePorProyecto: Record<string, string>; datosProyecto: Record<string, EstatusFlota> }) {
   const conProyecto = datos.filasProyecto.length > 1;
   const i = tendencia.findIndex((p) => p.token === token);
   return (
     <>
-      <Kpis d={datos} visibles={new Set(secciones)} previo={i > 0 ? tendencia[i - 1] : null} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} />
+      <Kpis d={datos} visibles={new Set(secciones)} previo={i > 0 ? tendencia[i - 1] : null} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} datosProyecto={datosProyecto} />
       {tendencia.length >= 2 && <PanelTendencia puntos={tendencia} token={token} />}
       <div className="rl-grid">
         {secciones.map((id) => {
