@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Search, Sparkles } from "lucide-react";
 import { CATEGORIA_GASTO_LABEL } from "@/lib/categorias-gasto";
 import { TIPO_VEHICULO_LABEL } from "@/lib/estatus";
@@ -366,7 +366,7 @@ function contarPorProyecto<T extends { proyecto: string | null }>(items: T[], mo
   return [...m.entries()].map(([proyecto, v]) => ({ proyecto, ...v }));
 }
 
-function Kpi({ etiqueta, valor, accion, proyectos, children }: { etiqueta: string; valor: string; accion?: { texto: string; alAbrir: () => void }; proyectos?: PorProyecto | null; children: ReactNode }) {
+function Kpi({ clave, etiqueta, valor, accion, proyectos, children }: { clave: string; etiqueta: string; valor: string; accion?: { texto: string; alAbrir: () => void }; proyectos?: PorProyecto | null; children: ReactNode }) {
   const cuerpo = (
     <>
       <span className="rl-kpi-l">
@@ -393,7 +393,7 @@ function Kpi({ etiqueta, valor, accion, proyectos, children }: { etiqueta: strin
     </>
   );
   return accion ? (
-    <button type="button" className="rl-kpi" onClick={accion.alAbrir}>
+    <button type="button" className="rl-kpi" data-kpi={clave} onClick={accion.alAbrir}>
       {cuerpo}
     </button>
   ) : (
@@ -454,7 +454,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
     const ppSla: PorProyecto = { cab: "SLA por proyecto", nota: "Disponibilidad promedio del periodo por proyecto; primero los de SLA más bajo.", filas: fp.map((f) => ({ proyecto: f.proyecto, valor: fmtPct(f.slaPromedio), corto: fmtPct(f.slaPromedio), barra: <Medidor pct={f.slaPromedio} />, orden: -(f.slaPromedio ?? 101) })) };
     tarjetas.push(
       <Kpi
-        key="disponibles"
+        key="disponibles" clave="disponibles"
         etiqueta="Unidades disponibles"
         valor={`${fmtNum(c.disponiblesAlCorte)} / ${fmtNum(c.activas)}`}
         proyectos={enTarjeta(ppDisp)}
@@ -468,7 +468,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
         <span className="rl-kpi-s">{plural(c.noDisponiblesAlCorte, "no disponible", "no disponibles")} al corte</span>
         <Delta actual={c.disponiblesAlCorte} anterior={ant("disponibles")} mejorSiSube formato="num" contra={contra} />
       </Kpi>,
-      <Kpi key="sla" etiqueta="SLA del periodo" valor={fmtPct(d.slaPromedio)} proyectos={enTarjeta(ppSla)} accion={ver(
+      <Kpi key="sla" clave="sla" etiqueta="SLA del periodo" valor={fmtPct(d.slaPromedio)} proyectos={enTarjeta(ppSla)} accion={ver(
           "SLA del periodo",
           ppSla,
           [["disponibilidad", "Disponibilidad", PanelDisponibilidad], ["mesVsMes", "Mes contra mes", PanelMesVsMes]],
@@ -486,7 +486,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
       filas: fp.map((f) => ({ proyecto: f.proyecto, valor: fmtMxn(f.gastoTotal), corto: fmtMxnCompacto(f.gastoTotal), barra: <span style={{ display: "block", width: `${Math.max(2, (f.gastoTotal / maxGasto) * 100)}%` }}><BarraSegmentada titulo={`Gasto de ${f.proyecto} por partida`} partes={partesGasto(columnasGasto(f.gastoPorCategoria))} formato={fmtMxn} /></span>, orden: f.gastoTotal })),
     };
     tarjetas.push(
-      <Kpi key="gasto" etiqueta="Gasto del periodo" valor={mxnCorto(d.gastoTotal)} proyectos={enTarjeta(ppGasto)} accion={ver(
+      <Kpi key="gasto" clave="gasto" etiqueta="Gasto del periodo" valor={mxnCorto(d.gastoTotal)} proyectos={enTarjeta(ppGasto)} accion={ver(
           "Gasto del periodo",
           ppGasto,
           [["tablaProyectos", "Por partida", PanelGastoPeriodo], ...(conProyecto ? [["tablaProyectos", "Tabla de proyectos", PanelPorProyecto] as [SeccionReporteId, string, (p: PP) => ReactNode]] : []), ["mesVsMes", "Mes contra mes", PanelMesVsMes]],
@@ -504,7 +504,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
       filas: fp.map((f) => ({ proyecto: f.proyecto, corto: f.presupuestoAnual > 0 ? fmtPct(f.pctPresupuestoAnual) : "Sin ppto.", valor: f.presupuestoAnual > 0 ? `${fmtPct(f.pctPresupuestoAnual)} · ${fmtMxnCompacto(f.gastoAcumuladoAnio)} de ${fmtMxnCompacto(f.presupuestoAnual)}` : `${fmtMxnCompacto(f.gastoAcumuladoAnio)} · sin presupuesto`, barra: <Medidor pct={f.pctPresupuestoAnual} tono={tonoPresupuesto(f.pctPresupuestoAnual)} />, orden: f.pctPresupuestoAnual ?? -1 })),
     };
     tarjetas.push(
-      <Kpi key="presupuesto" etiqueta="Presupuesto anual ejercido" valor={pctAnual === null ? "Sin presupuesto" : fmtPct(pctAnual)} proyectos={enTarjeta(ppPres)} accion={ver(
+      <Kpi key="presupuesto" clave="presupuesto" etiqueta="Presupuesto anual ejercido" valor={pctAnual === null ? "Sin presupuesto" : fmtPct(pctAnual)} proyectos={enTarjeta(ppPres)} accion={ver(
           "Presupuesto anual vs. ejercido",
           ppPres,
           [["presupuestoPartidas", "Por partida", PanelPresupuesto]],
@@ -523,7 +523,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
     const maxOc = Math.max(1, ...g.map((x) => x.monto));
     const ppOc: PorProyecto = { cab: "Monto por proyecto", nota: "Monto y número de OC sin pagar por proyecto.", filas: g.map((x) => ({ proyecto: x.proyecto, valor: `${mxnCorto(x.monto)} · ${plural(x.n, "OC", "OC")}`, corto: fmtMxnCompacto(x.monto), barra: <Medidor pct={(x.monto / maxOc) * 100} />, orden: x.monto })) };
     tarjetas.push(
-      <Kpi key="oc" etiqueta="OC sin pagar" valor={fmtNum(o.total)} proyectos={enTarjeta(ppOc)} accion={ver(
+      <Kpi key="oc" clave="oc" etiqueta="OC sin pagar" valor={fmtNum(o.total)} proyectos={enTarjeta(ppOc)} accion={ver(
           `OC sin pagar (${fmtNum(o.total)})`,
           ppOc,
           [["ocSinPagar", "Por estatus", PanelOc], ["apoyosComprasFinanzas", "Apoyos", PanelApoyos]],
@@ -542,7 +542,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
     const se = d.checklistSemanal;
     tarjetas.push(
       <Kpi
-        key="diario"
+        key="diario" clave="diario"
         etiqueta="Checklist diario"
         valor={fmtPct(di.pct)}
         accion={verChecklists.accion}
@@ -553,7 +553,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
         <Delta actual={di.pct} anterior={ant("diarioPct")} mejorSiSube formato="pct" contra={contra} />
       </Kpi>,
       <Kpi
-        key="semanal"
+        key="semanal" clave="semanal"
         etiqueta="Checklist semanal"
         valor={fmtPct(se.pct)}
         accion={verChecklists.accion}
@@ -571,7 +571,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
     const ppGps: PorProyecto = { cab: "Sin GPS por proyecto", nota: "Unidades sin movimiento o sin reporte GPS por proyecto, contra sus unidades activas.", filas: contarPorProyecto(d.gpsSinMovimiento).map((x) => { const v = `${fmtNum(x.n)} de ${fmtNum(unidadesDe.get(x.proyecto) ?? 0)}`; return { proyecto: x.proyecto, valor: v, corto: v, barra: <Medidor pct={pctDe(x.n, unidadesDe.get(x.proyecto) ?? 0)} tono="gris" />, orden: x.n }; }) };
     tarjetas.push(
       <Kpi
-        key="gps"
+        key="gps" clave="gps"
         etiqueta="Sin movimiento GPS"
         valor={fmtNum(c.gpsSinMovimiento + c.gpsSinReporte)}
         proyectos={enTarjeta(ppGps)}
@@ -1498,6 +1498,15 @@ const PANELES: Record<SeccionReporteId, (p: PP) => ReactNode> = {
 export function BloqueReporte({ datos, secciones, tendencia, token, bloquePorProyecto, datosProyecto }: { datos: EstatusFlota; secciones: SeccionReporteId[]; tendencia: PuntoTendencia[]; token: string; bloquePorProyecto: Record<string, string>; datosProyecto: Record<string, EstatusFlota> }) {
   const conProyecto = datos.filasProyecto.length > 1;
   const i = tendencia.findIndex((p) => p.token === token);
+  // Ligas del correo: ?ver=<tarjeta> abre su detalle al cargar; se quita de la URL para no reabrirlo al cambiar de pestaña.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const ver = url.searchParams.get("ver");
+    if (!ver) return;
+    url.searchParams.delete("ver");
+    window.history.replaceState(null, "", url);
+    document.querySelector<HTMLButtonElement>(`button[data-kpi="${CSS.escape(ver)}"]`)?.click();
+  }, []);
   return (
     <>
       <Kpis d={datos} visibles={new Set(secciones)} previo={i > 0 ? tendencia[i - 1] : null} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} datosProyecto={datosProyecto} />

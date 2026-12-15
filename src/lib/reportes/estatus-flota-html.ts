@@ -1,5 +1,5 @@
-// Cuerpo HTML del correo de "Estatus de flota": corto, con resumen breve, tabla
-// por proyecto y la liga a la foto completa en línea (/r/[token], con
+// Cuerpo HTML del correo de "Estatus de flota": corto, con las tarjetas del
+// tablero, resumen breve, tabla por proyecto (todo con liga a su detalle) y la liga a la foto completa en línea (/r/[token], con
 // históricos y agente de IA); el detalle ya no va en el cuerpo ni en un PDF
 // adjunto. Maquetado con <table> y estilos en línea para que se vea bien en
 // Outlook de escritorio (no soporta flexbox/grid).
@@ -9,6 +9,7 @@ import type { VistaDashboardReporte, WidgetReporte } from "@/lib/reportes/vista-
 import { KABAT_LOGO_DATA_URI } from "@/components/dashboard/kabat-logo-base64";
 import type { EstatusFlota, EstatusFlotaReporte, FilaProyectoReporte } from "@/lib/reportes/estatus-flota";
 import { ORDEN_SECCIONES_DEFAULT, type SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
+import { fmtMxn, fmtMxnCompacto } from "@/components/reportes/en-linea/reglas-reporte";
 
 const NAVY = "#0f1b2d";
 const BLUE = "#2b7fff";
@@ -22,6 +23,21 @@ const SURFACE = "#f6f9fc";
 /** Liga absoluta a la foto del reporte para el correo — misma base que las demás ligas de correo (src/lib/email.ts). */
 export function ligaReporteEnLinea(token: string): string {
   return `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/r/${token}`;
+}
+
+/**
+ * Liga a un lugar del reporte en línea: `bloque` es la pestaña (#general o
+ * #proyecto-N) y `ver` la tarjeta cuyo detalle abre la página al cargar (ver
+ * BloqueReporte). Sin liga (no se guardó la foto), no hay a dónde llevar.
+ */
+type Destino = { ver?: string; bloque?: string };
+function ligaA(liga: string | null, d: Destino = {}): string | null {
+  if (!liga) return null;
+  return `${liga}${d.ver ? `?ver=${d.ver}` : ""}${d.bloque ? `#${d.bloque}` : ""}`;
+}
+
+function vinculo(href: string | null, contenido: string, estilo = "color:inherit;"): string {
+  return href ? `<a href="${esc(href)}" style="${estilo} text-decoration:none;">${contenido}</a>` : contenido;
 }
 
 function esc(v: string): string {
@@ -49,12 +65,14 @@ function filaTarjetas(tarjetasHtml: string[]): string {
     </table>`;
 }
 
-function tarjeta(titulo: string, contenidoHtml: string): string {
-  return `
+function tarjeta(titulo: string, contenidoHtml: string, href: string | null = null): string {
+  const cuerpo = `
     <div style="background:#ffffff; border:1px solid ${BORDER}; border-radius:8px; padding:14px; min-height:88px;">
       <div style="font-size:11px; font-weight:bold; color:${SLATE}; letter-spacing:0.6px; margin-bottom:8px;">${esc(titulo.toUpperCase())}</div>
       ${contenidoHtml}
+      ${href ? `<div style="font-size:11px; font-weight:600; color:${BLUE}; margin-top:8px;">Ver detalle &rarr;</div>` : ""}
     </div>`;
+  return vinculo(href, cuerpo, `display:block; color:${NAVY};`);
 }
 
 function kpi(valor: string, caption?: string, color?: string | null): string {
@@ -63,16 +81,46 @@ function kpi(valor: string, caption?: string, color?: string | null): string {
     ${caption ? `<div style="font-size:11px; color:${SLATE}; margin-top:4px;">${esc(caption)}</div>` : ""}`;
 }
 
-function seccionTitulo(texto: string): string {
-  return `<div style="font-size:11px; font-weight:bold; color:${NAVY}; letter-spacing:0.5px; margin-bottom:8px;">${esc(texto)}</div>`;
+function seccionTitulo(texto: string, href: string | null = null): string {
+  const liga = href ? ` <a href="${esc(href)}" style="font-weight:600; color:${BLUE}; text-decoration:none; letter-spacing:0;">&middot; Ver en el reporte &rarr;</a>` : "";
+  return `<div style="font-size:11px; font-weight:bold; color:${NAVY}; letter-spacing:0.5px; margin-bottom:8px;">${esc(texto)}${liga}</div>`;
+}
+
+const pctTexto = (v: number | null) => (v === null ? "—" : `${Math.round(v * 10) / 10}%`);
+const n = (v: number) => v.toLocaleString("es-MX");
+// Mismos montos que las tarjetas de la página: sin centavos, y en millones arriba de 1 M.
+const mxn = (v: number) => (Math.abs(v) >= 1e6 ? fmtMxnCompacto(v) : fmtMxn(v));
+
+/** Las tarjetas de la página, en el mismo orden y según las mismas secciones; cada una abre su detalle en línea. */
+function tarjetasKpi(d: EstatusFlota, secciones: SeccionReporteId[], liga: string | null): string {
+  const vis = new Set(secciones);
+  const c = d.cuadre;
+  const a = (ver: string) => ligaA(liga, { ver, bloque: "general" });
+  const pctAnual = d.presupuestoAnual > 0 ? (d.gastoAcumuladoAnio / d.presupuestoAnual) * 100 : null;
+  const t: string[] = [];
+  if (vis.has("disponibilidad")) {
+    t.push(tarjeta("Unidades disponibles", kpi(`${n(c.disponiblesAlCorte)} / ${n(c.activas)}`, `${n(c.noDisponiblesAlCorte)} no disponibles al corte`), a("disponibles")));
+    t.push(tarjeta("SLA del periodo", kpi(pctTexto(d.slaPromedio), "Disponibilidad promedio"), a("sla")));
+  }
+  if (vis.has("tablaProyectos")) t.push(tarjeta("Gasto del periodo", kpi(esc(mxn(d.gastoTotal)), `Mes en curso: ${mxn(d.gastoTotalMes)}`), a("gasto")));
+  if (vis.has("presupuestoPartidas"))
+    t.push(tarjeta("Presupuesto anual ejercido", kpi(pctAnual === null ? "Sin presupuesto" : pctTexto(pctAnual), `${fmtMxnCompacto(d.gastoAcumuladoAnio)} de ${fmtMxnCompacto(d.presupuestoAnual)}`, pctAnual === null ? null : pctAnual > 100 ? RED : GREEN), a("presupuesto")));
+  if (vis.has("ocSinPagar")) t.push(tarjeta("OC sin pagar", kpi(n(d.ocSinPagar.total), mxn(d.ocSinPagar.monto)), a("oc")));
+  if (vis.has("checklistsPendientes")) {
+    t.push(tarjeta("Checklist diario", kpi(pctTexto(d.checklistDiario.pct), `${n(d.checklistDiario.diasConDiario)} de ${n(d.checklistDiario.diasConCambio)} días con cambio de operador`), a("diario")));
+    t.push(tarjeta("Checklist semanal", kpi(pctTexto(d.checklistSemanal.pct), `${n(d.checklistSemanal.conSemanal)} de ${n(d.checklistSemanal.disponibles)} unidades disponibles`), a("semanal")));
+  }
+  if (vis.has("gpsSinMovimiento")) t.push(tarjeta("Sin movimiento GPS", kpi(n(c.gpsSinMovimiento + c.gpsSinReporte), `${n(c.gpsSinMovimiento)} sin movimiento · ${n(c.gpsSinReporte)} sin reporte`), a("gps")));
+  // De 4 en 4: en 680 px de ancho caben sin apretar las cifras.
+  return Array.from({ length: Math.ceil(t.length / 4) }, (_, i) => filaTarjetas(t.slice(i * 4, i * 4 + 4))).join("");
 }
 
 /** Viñetas del resumen breve; sin el bloque general, cada proyecto lleva su nombre arriba de las suyas. */
-function resumenBreve(bloques: EstatusFlota[], conNombre: boolean): string {
+function resumenBreve(bloques: EstatusFlota[], conNombre: boolean, liga: string | null, bloqueDe: (b: EstatusFlota) => string): string {
   const conTexto = bloques.filter((b) => b.resumenTexto.length > 0);
   if (conTexto.length === 0) return "";
   const vinetas = (b: EstatusFlota) => `
-      ${conNombre ? `<div style="font-size:12px; font-weight:bold; color:${NAVY}; margin:8px 0 4px 0;">${esc(b.proyectoLabel)}</div>` : ""}
+      ${conNombre ? `<div style="font-size:12px; font-weight:bold; color:${NAVY}; margin:8px 0 4px 0;">${vinculo(ligaA(liga, { bloque: bloqueDe(b) }), esc(b.proyectoLabel))}</div>` : ""}
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         ${b.resumenTexto
           .map((t) => `<tr><td width="16" valign="top" style="font-size:13px; line-height:20px; color:${BLUE};">•</td><td valign="top" style="font-size:13px; line-height:20px; color:${NAVY}; padding-bottom:4px;">${esc(t)}</td></tr>`)
@@ -80,7 +128,7 @@ function resumenBreve(bloques: EstatusFlota[], conNombre: boolean): string {
       </table>`;
   return `
     <div style="background:#ffffff; border:1px solid ${BORDER}; border-radius:8px; padding:14px 18px; margin-bottom:16px;">
-      ${seccionTitulo("RESUMEN")}
+      ${seccionTitulo("RESUMEN", ligaA(liga, { bloque: conNombre ? undefined : "general" }))}
       ${conTexto.map(vinetas).join("")}
     </div>`;
 }
@@ -91,20 +139,24 @@ function celdaPresupuesto(pct: number | null): string {
   return `<span style="font-weight:bold; color:${pct > 100 ? RED : GREEN};">${Math.round(pct * 10) / 10}%</span>`;
 }
 
-function tablaProyectos(filas: FilaProyectoReporte[]): string {
+function tablaProyectos(filas: FilaProyectoReporte[], liga: string | null, bloqueDeProyecto: (proyecto: string) => string | undefined): string {
   if (filas.length === 0) return "";
   const th = (texto: string, align = "right") =>
     `<td align="${align}" style="padding:6px 10px; font-size:9px; font-weight:bold; color:${SLATE}; border-bottom:1px solid ${BORDER};">${texto}</td>`;
-  const td = (contenido: string, align = "right") => `<td align="${align}" style="padding:6px 10px; color:${NAVY}; border-bottom:1px solid ${BORDER};">${contenido}</td>`;
+  const td = (contenido: string, align = "right", href: string | null = null) => `<td align="${align}" style="padding:6px 10px; color:${NAVY}; border-bottom:1px solid ${BORDER};">${vinculo(href, contenido, `color:${NAVY};`)}</td>`;
   return `
     <div style="margin-bottom:16px;">
-      ${seccionTitulo("POR PROYECTO")}
+      ${seccionTitulo("POR PROYECTO", ligaA(liga, { ver: "gasto", bloque: "general" }))}
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff; border:1px solid ${BORDER}; border-radius:8px; border-collapse:collapse; font-size:12px;">
         <tr style="background:${SURFACE};">${th("PROYECTO", "left")}${th("UNIDADES DISP./TOTAL")}${th("SLA")}${th("GASTO DEL PERIODO")}${th("EJERCIDO ANUAL VS. PRESUPUESTO")}</tr>
         ${filas
           .map(
-            (f) =>
-              `<tr>${td(esc(f.proyecto), "left")}${td(`${f.disponiblesAlCorte}/${f.totalUnidades}`)}${td(f.slaPromedio !== null ? `${f.slaPromedio}%` : "—")}${td(esc(fmtMoney(f.gastoTotal)))}${td(celdaPresupuesto(f.pctPresupuestoAnual))}</tr>`
+            (f) => {
+              // Cada celda abre en la pestaña del proyecto el detalle de su cifra.
+              const bloque = bloqueDeProyecto(f.proyecto);
+              const a = (ver?: string) => ligaA(liga, { ver, bloque });
+              return `<tr>${td(`<span style="font-weight:600;">${esc(f.proyecto)}</span>`, "left", a())}${td(`${f.disponiblesAlCorte}/${f.totalUnidades}`, "right", a("disponibles"))}${td(f.slaPromedio !== null ? `${f.slaPromedio}%` : "—", "right", a("sla"))}${td(esc(fmtMoney(f.gastoTotal)), "right", a("gasto"))}${td(celdaPresupuesto(f.pctPresupuestoAnual), "right", a("presupuesto"))}</tr>`;
+            }
           )
           .join("")}
       </table>
@@ -215,11 +267,16 @@ export function generarEstatusFlotaHtml(
   vistasDashboard: VistaDashboardReporte[] = []
 ): string {
   const bloques = incluirGeneral ? [datos.general] : datos.porProyecto;
-  const seccionesCorreo: Partial<Record<SeccionReporteId, () => string>> = {
-    resumenBreve: () => resumenBreve(bloques, !incluirGeneral),
-    tablaProyectos: () => tablaProyectos(bloques.flatMap((b) => b.filasProyecto)),
+  // Mismas pestañas que arma la página (tablero-reporte.tsx): #proyecto-N en el orden de porProyecto.
+  const bloqueDeProyecto = (proyecto: string) => {
+    const i = datos.porProyecto.findIndex((p) => p.proyectoLabel === proyecto);
+    return i >= 0 ? `proyecto-${i + 1}` : incluirGeneral ? "general" : undefined;
   };
-  const cuerpo = [...secciones.map((id) => seccionesCorreo[id]?.() ?? ""), bloqueLiga(liga), ...vistasDashboard.map(bloqueVistaDashboard)].join("");
+  const seccionesCorreo: Partial<Record<SeccionReporteId, () => string>> = {
+    resumenBreve: () => resumenBreve(bloques, !incluirGeneral, liga, (b) => bloqueDeProyecto(b.proyectoLabel) ?? ""),
+    tablaProyectos: () => tablaProyectos(bloques.flatMap((b) => b.filasProyecto), liga, bloqueDeProyecto),
+  };
+  const cuerpo = [incluirGeneral ? tarjetasKpi(datos.general, secciones, liga) : "", ...secciones.map((id) => seccionesCorreo[id]?.() ?? ""), bloqueLiga(liga), ...vistasDashboard.map(bloqueVistaDashboard)].join("");
 
   const rangoGeneral = `${fmtFechaHtml(datos.desde).toUpperCase()} — ${fmtFechaHtml(datos.hasta).toUpperCase()}`;
   // Hora de México explícita: el servidor corre en UTC y, sin timeZone, un
