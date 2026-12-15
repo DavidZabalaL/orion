@@ -18,8 +18,8 @@ import { Pill, ProveedorTablero } from "./graficas";
 /**
  * Página pública del reporte (/r/[token]) como tablero, al estilo de Orión BI:
  * encabezado fijo con pestañas (General y cada proyecto, según el hash de la
- * URL), el reporte a la izquierda y el chat con el agente a la derecha; en
- * pantallas angostas el chat se abre a pantalla completa con «Preguntar».
+ * URL), el reporte a todo lo ancho y el chat con el agente en un botón
+ * flotante «Pregúntale a Orión» abajo a la derecha (pantalla completa en celular).
  */
 
 const suscribirHash = (avisar: () => void) => {
@@ -56,7 +56,7 @@ export function TableroReporte({ token, nombre, desde, hasta, creadoEn, recalcul
   const encabezadoRef = useRef<HTMLElement>(null);
   const botonChatRef = useRef<HTMLButtonElement>(null);
 
-  // El chat fijo de la derecha va justo debajo del encabezado, que cambia de alto con las pestañas y el ancho.
+  // El panel del chat no debe subir más allá del encabezado, que cambia de alto con las pestañas y el ancho.
   useEffect(() => {
     const raiz = raizRef.current;
     const encabezado = encabezadoRef.current;
@@ -66,7 +66,7 @@ export function TableroReporte({ token, nombre, desde, hasta, creadoEn, recalcul
     return () => ro.disconnect();
   }, []);
 
-  // En pantallas angostas el chat cubre la página: Escape lo cierra y el foco regresa a «Preguntar».
+  // Escape cierra el chat y el foco regresa al botón flotante.
   useEffect(() => {
     if (!chatAbierto) return;
     const alTeclear = (e: KeyboardEvent) => {
@@ -119,10 +119,6 @@ export function TableroReporte({ token, nombre, desde, hasta, creadoEn, recalcul
               )}
               <DescargarPdfReporte datos={datos} ordenSecciones={secciones} incluirGeneral={incluirGeneral} nombreArchivo={nombreArchivo} />
               <ThemeToggle />
-              <button ref={botonChatRef} type="button" className="rl-btn rl-btn-primario rl-solo-angosto" aria-label="Pregúntale a Orión" aria-expanded={chatAbierto} onClick={() => setChatAbierto(true)}>
-                <MessageSquare size={14} aria-hidden />
-                <span className="rl-txt">Preguntar</span>
-              </button>
             </div>
           </div>
           {bloques.length > 1 && (
@@ -173,6 +169,10 @@ export function TableroReporte({ token, nombre, desde, hasta, creadoEn, recalcul
             }}
           />
         </div>
+        <button ref={botonChatRef} type="button" className="rl-fab" aria-expanded={chatAbierto} onClick={() => setChatAbierto(true)}>
+          <MessageSquare size={18} aria-hidden />
+          Pregúntale a Orión
+        </button>
       </ProveedorTablero>
     </div>
   );
@@ -201,7 +201,6 @@ const CSS = `
 .rl-btn-sm{height:28px;padding:0 8px;font-size:var(--text-xs)}
 .rl-btn-primario{background:#2563eb;border-color:transparent;color:#fff}
 .rl-btn-primario:hover{background:#1d4ed8;border-color:transparent}
-.rl-solo-angosto{display:none}
 .rl-hist{position:relative}
 .rl-hist nav{position:absolute;right:0;top:calc(100% + 6px);z-index:40;width:300px;max-width:calc(100vw - 24px);max-height:360px;overflow-y:auto;padding:4px 0;background:var(--panel-bg);border:1px solid var(--field-border);border-radius:12px;box-shadow:var(--shadow-panel)}
 .rl-hist a{display:flex;justify-content:space-between;gap:8px;padding:8px 12px;font-size:var(--text-sm);color:var(--field-text);text-decoration:none}
@@ -212,14 +211,19 @@ const CSS = `
 .rl-tabs a{padding:8px 12px 10px;border-bottom:2px solid transparent;font-size:var(--text-md);font-weight:600;color:var(--sidebar-text);white-space:nowrap;text-decoration:none}
 .rl-tabs a:hover{color:var(--sidebar-text-active)}
 .rl-tabs a[aria-current]{color:var(--sidebar-text-active);border-bottom-color:var(--color-primary)}
-.rl-app{max-width:1640px;margin:0 auto;padding:20px;display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:20px;align-items:start}
+.rl-app{max-width:1640px;margin:0 auto;padding:20px 20px 88px;display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
 .rl-main{container:rlmain/inline-size;min-width:0;display:flex;flex-direction:column;gap:16px}
 .rl-blk-hd h2{font-family:var(--font);font-size:var(--text-2xl);font-weight:700;color:var(--sidebar-text-active)}
 .rl-blk-hd h2 span{font-size:var(--text-md);font-weight:400;color:var(--sidebar-text)}
 .rl-blk-hd p{margin-top:4px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:var(--text-sm);color:var(--sidebar-text)}
 .rl-pie{padding:4px 0;font-size:var(--text-sm);color:var(--sidebar-text)}
 
-.rl-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.rl-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.rl-kpi-p{display:grid;gap:4px;margin-top:2px;padding-top:10px;border-top:1px solid var(--field-border)}
+.rl-kpi-pc{font-size:var(--text-xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sidebar-text)}
+.rl-kpi-pf{display:grid;grid-template-columns:minmax(0,1fr) 56px minmax(44px,auto);align-items:center;gap:8px;font-size:var(--text-sm);color:var(--field-text)}
+.rl-kpi-pb .rl-medidor,.rl-kpi-pb .rl-seg{height:6px!important}
+.rl-kpi-pf b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;color:var(--sidebar-text-active)}
 .rl-kpi{min-width:0;display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:12px;border:1px solid var(--field-border);background:var(--panel-bg);color:inherit;text-align:left}
 button.rl-kpi{cursor:pointer;transition:border-color .15s,background-color .15s}
 button.rl-kpi:hover{border-color:color-mix(in srgb,var(--color-primary) 60%,transparent);background:color-mix(in srgb,var(--color-primary) 6%,var(--panel-bg))}
@@ -372,10 +376,13 @@ button.rl-hbar:hover{background:var(--row-hover)}
 .rl-barras-proy-b{display:block;min-width:4px}
 .rl-barras-proy b{text-align:right;font-variant-numeric:tabular-nums;color:var(--sidebar-text-active)}
 
-.rl-chat{position:sticky;top:calc(var(--rl-hdr,100px) + 20px);height:calc(100dvh - var(--rl-hdr,100px) - 40px);min-height:440px;display:flex;flex-direction:column;background:var(--panel-bg);border:1px solid var(--field-border);border-radius:12px;overflow:hidden}
+.rl-fab{position:fixed;right:20px;bottom:20px;z-index:44;display:inline-flex;align-items:center;gap:8px;padding:12px 18px;border-radius:999px;background:#2563eb;color:#fff;font-weight:600;box-shadow:var(--shadow-lg);cursor:pointer}
+.rl-fab:hover{background:#1d4ed8}
+.rl-fab:focus-visible{outline:2px solid var(--color-primary);outline-offset:3px}
+.rl-chat{display:none;position:fixed;right:20px;bottom:20px;z-index:45;width:min(420px,calc(100vw - 40px));height:min(640px,calc(100dvh - var(--rl-hdr,100px) - 40px));flex-direction:column;background:var(--panel-bg);border:1px solid var(--field-border);border-radius:12px;box-shadow:var(--shadow-lg);overflow:hidden}
+.rl-chat[data-abierto]{display:flex}
 .rl-chat-hd{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--field-border)}
 .rl-chat-hd h2{flex:1;display:flex;align-items:center;gap:8px;font-size:var(--text-md);font-weight:600;color:var(--sidebar-text-active)}
-.rl-cerrar{display:none}
 .rl-chat-cuerpo{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
 .rl-chat-log{display:flex;flex-direction:column;gap:12px}
 .rl-chat-vacio{display:flex;flex-direction:column;gap:12px;font-size:var(--text-base);color:var(--sidebar-text)}
@@ -408,20 +415,17 @@ button.rl-hbar:hover{background:var(--row-hover)}
 .rl-tabla-proy td[data-label]::before{content:attr(data-label);display:block;margin-bottom:4px;font-size:var(--text-xs);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sidebar-text)}
 .rl-tabla-proy tfoot tr{border-top:2px solid var(--field-border);border-bottom:0}
 }
-@media (max-width:1179px){
-.rl-app{grid-template-columns:minmax(0,1fr)}
-.rl-solo-angosto{display:inline-flex}
-.rl-chat{display:none}
-.rl-chat[data-abierto]{display:flex;position:fixed;inset:0;z-index:45;height:auto;min-height:0;border:0;border-radius:0}
-.rl-cerrar{display:inline-grid}
-}
 @media (max-width:640px){
+.rl-chat[data-abierto]{inset:0;width:auto;height:auto;border:0;border-radius:0}
+.rl-fab{right:12px;bottom:12px;padding:11px 16px}
 .rl-hdr-in{padding:8px 12px;gap:8px}
 .rl-tabs{padding:0 12px}
-.rl-app{padding:12px}
+.rl-app{padding:12px 12px 76px}
 .rl-sep,.rl-hdr-t p,.rl-txt{display:none}
 .rl-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .rl-kpi{padding:12px}
 .rl-kpi-v{font-size:22px}
+.rl-kpi-pf{grid-template-columns:minmax(0,1fr) auto}
+.rl-kpi-pb{display:none}
 }
 `;
