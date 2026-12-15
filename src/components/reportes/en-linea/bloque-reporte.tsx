@@ -1,5 +1,7 @@
-import type { CSSProperties, ReactNode } from "react";
-import { AlertTriangle, ChevronRight } from "lucide-react";
+"use client";
+
+import { useId, useState, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Search, Sparkles } from "lucide-react";
 import { CATEGORIA_GASTO_LABEL } from "@/lib/categorias-gasto";
 import { TIPO_VEHICULO_LABEL } from "@/lib/estatus";
 import { fmtFecha } from "@/lib/formato";
@@ -7,83 +9,166 @@ import { formatearValorBI } from "@/lib/bi/formato-valor";
 import { colorParaValor, promedioDe } from "@/lib/bi/reglas-color";
 import { AGRUPACION_TEMPORAL_LABEL, type CampoExtraResultado } from "@/lib/reportes/campos-extra-tipos";
 import { LABEL_MOTIVO, TIPO_SINIESTRO_LABEL, ESTATUS_SINIESTRO_LABEL, ESTATUS_GASTO_LABEL } from "@/lib/reportes/estatus-flota-labels";
-import { SECCION_REPORTE_LABEL, type SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
-import type { ApoyoReporteItem, EstatusFlota, UnidadReporteItem } from "@/lib/reportes/estatus-flota";
-import { labelStyle, panelStyle } from "@/components/ui/table";
-import { FilaEnlace } from "./fila-enlace";
-import {
-  cambioMes,
-  columnasGasto,
-  estadoPresupuesto,
-  fmtCambioMes,
-  fmtMxn,
-  fmtMxnCompacto,
-  fmtNum,
-  fmtPct,
-  fmtValorMes,
-  totalFilasProyecto,
-  type ColumnasGasto,
-} from "./reglas-reporte";
+import type { SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
+import type { ApoyoReporteItem, CuadreUnidades, EstatusFlota, FilaProyectoReporte, IndisponibilidadUnidad, OcSinPagarReporte, UnidadReporteItem } from "@/lib/reportes/estatus-flota";
+import type { PuntoTendencia } from "@/lib/reportes/reporte-generado";
+import { BarraSegmentada, Delta, GraficaTendencia, LeyendaPartes, Medidor, Pill, useTablero, type Parte, type Tono } from "./graficas";
+import { cambioMes, columnasGasto, estadoPresupuesto, fmtMxn, fmtMxnCompacto, fmtNum, fmtPct, fmtValorMes, grupoGasto, totalFilasProyecto, type ColumnasGasto } from "./reglas-reporte";
 
 /**
- * Un bloque (General o un proyecto) de la página pública del reporte: las
- * secciones en el orden configurado, cada una plegable con su resumen de una
- * línea a la vista mientras está cerrada. Mismas reglas que el PDF
- * (EstatusFlotaDocument): un solo % de disponibilidad, rojo solo si se excede
- * el presupuesto y gris para las no disponibles.
+ * Un bloque (General o un proyecto) de la página pública del reporte, como
+ * tablero: KPIs con su cambio contra el reporte anterior, la tendencia de los
+ * últimos envíos y un panel visual por sección, en el orden configurado. Las
+ * listas (no disponibles, OC, GPS, checklists) se abren al tocar su número.
+ * Mismas reglas que el PDF (EstatusFlotaDocument): un solo % de disponibilidad
+ * (el SLA), rojo solo si se excede el presupuesto y gris para las no disponibles.
  */
 
-const texto: CSSProperties = { fontFamily: "var(--font-ui)", fontSize: "var(--text-md)", color: "var(--field-text)" };
-const textoSuave: CSSProperties = { fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", color: "var(--sidebar-text)" };
-const subtitulo: CSSProperties = { fontFamily: "var(--font-ui)", fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--sidebar-text-active)" };
-const NUM = "text-right tabular-nums whitespace-nowrap";
-const fila: CSSProperties = { fontWeight: 700 };
+const TZ = "America/Mexico_City";
+const FMT_DIA = new Intl.DateTimeFormat("es-MX", { timeZone: TZ, day: "numeric" });
+const FMT_MES = new Intl.DateTimeFormat("es-MX", { timeZone: TZ, month: "short" });
 
-const ABIERTAS: SeccionReporteId[] = ["resumenBreve", "tablaProyectos", "disponibilidad"];
-
-/** Encabezado: la etiqueta del configurador sin su aclaración entre paréntesis. */
-const tituloSeccion = (id: SeccionReporteId) => SECCION_REPORTE_LABEL[id].replace(/ \(.*\)$/, "");
+/** «7–13 dic» o «30 nov–6 dic»: corto, para el eje de la tendencia y el «vs» de los KPIs. */
+const rangoCorto = (p: { desde: Date; hasta: Date }) => {
+  const [mesDesde, mesHasta] = [FMT_MES.format(p.desde), FMT_MES.format(p.hasta)];
+  return `${FMT_DIA.format(p.desde)}${mesDesde === mesHasta ? "" : ` ${mesDesde}`}–${FMT_DIA.format(p.hasta)} ${mesHasta}`;
+};
 const plural = (n: number, uno: string, varios: string) => `${fmtNum(n)} ${n === 1 ? uno : varios}`;
+/** Pesos completos hasta 999,999; de un millón para arriba, abreviados para que quepan en la tarjeta. */
+const mxnCorto = (v: number) => (Math.abs(v) >= 1e6 ? fmtMxnCompacto(v) : fmtMxn(v));
 const etiquetaMotivo = (m: keyof typeof LABEL_MOTIVO | "SIN_MOTIVO") => (m === "SIN_MOTIVO" ? "Sin motivo" : LABEL_MOTIVO[m]);
 const etiquetaPartida = (c: string) => CATEGORIA_GASTO_LABEL[c] ?? c;
+const etiquetaEstatusGasto = (e: string) => ESTATUS_GASTO_LABEL[e as keyof typeof ESTATUS_GASTO_LABEL] ?? e;
 
-function Seccion({ id, resumen, children }: { id: SeccionReporteId; resumen: ReactNode; children: ReactNode }) {
+// Color por entidad, nunca por rango: cada partida, estatus o tipo conserva su color en todas las vistas.
+const COLOR_GRUPO: Record<keyof ColumnasGasto, string> = { gasolina: "var(--s1)", casetas: "var(--s2)", mantenimiento: "var(--s3)", otros: "var(--rl-gris)" };
+const ETIQUETA_GRUPO: Record<keyof ColumnasGasto, string> = { gasolina: "Gasolina", casetas: "Casetas", mantenimiento: "Mantenimiento", otros: "Otros" };
+const COLOR_ESTATUS_GASTO: Record<string, string> = { PROGRAMADO: "var(--s1)", EN_PROCESO: "var(--s2)", REALIZADO: "var(--s3)", PENDIENTE_DE_PAGO: "var(--s4)", PAGADO: "var(--s5)", CANCELADO: "var(--rl-gris)" };
+const TIPOS = ["CAMIONETA", "GRUA", "AUTO", "MOTO", "OTRO"] as const;
+type Tipo = (typeof TIPOS)[number];
+const COLOR_TIPO: Record<Tipo, string> = { CAMIONETA: "var(--s1)", GRUA: "var(--s2)", AUTO: "var(--s3)", MOTO: "var(--s4)", OTRO: "var(--s5)" };
+const TONO_SINIESTRO: Record<string, "alerta" | "info" | "ok" | "neutro"> = { ABIERTO: "alerta", EN_PROCESO: "info", CERRADO: "ok", CERRADO_SIN_INDEMNIZACION: "neutro" };
+
+const partesGasto = (g: ColumnasGasto): Parte[] => (Object.keys(COLOR_GRUPO) as (keyof ColumnasGasto)[]).map((k) => ({ clave: k, etiqueta: ETIQUETA_GRUPO[k], valor: g[k], color: COLOR_GRUPO[k] }));
+const partesUnidades = (c: CuadreUnidades): Parte[] => [
+  { clave: "disponibles", etiqueta: "Disponibles", valor: c.disponiblesAlCorte, color: "var(--s1)" },
+  { clave: "no-disponibles", etiqueta: "No disponibles", valor: c.noDisponiblesAlCorte, color: "var(--rl-gris)" },
+];
+const partesGps = (c: CuadreUnidades): Parte[] => [
+  { clave: "movieron", etiqueta: "Se movieron", valor: c.gpsMovieron, color: "var(--s1)" },
+  { clave: "sin-movimiento", etiqueta: "Sin movimiento (menos de 1 km)", valor: c.gpsSinMovimiento, color: "var(--s2)" },
+  { clave: "sin-reporte", etiqueta: "Sin reporte GPS", valor: c.gpsSinReporte, color: "var(--rl-gris)" },
+];
+const partesOc = (o: OcSinPagarReporte): Parte[] => o.porEstatus.map((g) => ({ clave: g.estatus, etiqueta: etiquetaEstatusGasto(g.estatus), valor: g.monto, color: COLOR_ESTATUS_GASTO[g.estatus] ?? "var(--rl-gris)" }));
+
+const tonoPresupuesto = (pct: number | null): Tono => {
+  const e = estadoPresupuesto(pct);
+  return e === "excedido" ? "excedido" : e === "dentro" ? "ok" : "gris";
+};
+
+const normalizar = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+function coincide(q: string, campos: (string | null | undefined)[]) {
+  const t = normalizar(q.trim());
+  return t === "" || campos.some((c) => c && normalizar(c).includes(t));
+}
+
+/** Cambia de pestaña (bloque) desde una tabla: manda el hash, como las pestañas del encabezado. */
+function irABloque(id: string) {
+  window.location.hash = id;
+  window.scrollTo({ top: 0 });
+}
+
+// ── Piezas comunes ───────────────────────────────────────────────────────────
+
+function Panel({ titulo, sub, accion, ancho, children }: { titulo: ReactNode; sub?: ReactNode; accion?: ReactNode; ancho?: boolean; children: ReactNode }) {
+  const id = useId();
   return (
-    <details open={ABIERTAS.includes(id)} className="group rounded-xl" style={panelStyle}>
-      <summary className="grid cursor-pointer list-none grid-cols-[auto_1fr] items-start gap-x-2 rounded-xl px-4 py-3 [&::-webkit-details-marker]:hidden">
-        <ChevronRight size={18} aria-hidden className="mt-px transition-transform group-open:rotate-90" style={{ color: "var(--sidebar-text)" }} />
-        <h3 style={{ fontFamily: "var(--font)", fontSize: "var(--text-md)", fontWeight: 600, color: "var(--sidebar-text-active)" }}>{tituloSeccion(id)}</h3>
-        <span className="col-start-2 line-clamp-1 group-open:hidden" style={textoSuave}>
-          {resumen}
-        </span>
-      </summary>
-      <div className="flex flex-col gap-4 px-4 pb-4">{children}</div>
-    </details>
+    <section className={ancho ? "rl-panel rl-ancho" : "rl-panel"} aria-labelledby={id}>
+      <header className="rl-panel-hd">
+        <div>
+          <h2 id={id}>{titulo}</h2>
+          {sub && <p className="rl-sub">{sub}</p>}
+        </div>
+        {accion}
+      </header>
+      {children}
+    </section>
   );
 }
 
 function Vacio({ children }: { children: ReactNode }) {
-  return <p style={{ ...textoSuave, fontStyle: "italic" }}>{children}</p>;
+  return <p className="rl-vacio">{children}</p>;
+}
+
+function Segmentos<T extends string>({ opciones, valor, onChange, etiqueta }: { opciones: { id: T; etiqueta: string }[]; valor: T; onChange: (v: T) => void; etiqueta: string }) {
+  return (
+    <div className="rl-segctl" role="group" aria-label={etiqueta}>
+      {opciones.map((o) => (
+        <button key={o.id} type="button" aria-pressed={o.id === valor} onClick={() => onChange(o.id)}>
+          {o.etiqueta}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Buscar({ valor, onChange, etiqueta }: { valor: string; onChange: (v: string) => void; etiqueta: string }) {
+  return (
+    <label className="rl-buscar">
+      <Search size={14} aria-hidden />
+      <span className="sr-only">{etiqueta}</span>
+      <input type="search" name="buscar" value={valor} onChange={(e) => onChange(e.target.value)} placeholder="Buscar…" autoComplete="off" />
+    </label>
+  );
+}
+
+type Paginado = { pagina: number; paginas: number; total: number; porPagina: number; setPagina: (n: number) => void };
+
+function usePagina<T>(items: T[], porPagina: number): Paginado & { visibles: T[] } {
+  const [pagina, setPagina] = useState(0);
+  const paginas = Math.max(1, Math.ceil(items.length / porPagina));
+  // Si un filtro acorta la lista, la página se ajusta sola.
+  const actual = Math.min(pagina, paginas - 1);
+  return { visibles: items.slice(actual * porPagina, (actual + 1) * porPagina), pagina: actual, paginas, total: items.length, porPagina, setPagina };
+}
+
+function Paginacion({ p }: { p: Paginado }) {
+  if (p.paginas <= 1) return null;
+  const desde = p.pagina * p.porPagina + 1;
+  return (
+    <nav className="rl-pag" aria-label="Páginas de la tabla">
+      <span>
+        {fmtNum(desde)}–{fmtNum(Math.min(p.total, desde + p.porPagina - 1))} de {fmtNum(p.total)}
+      </span>
+      <span className="rl-pag-b">
+        <button type="button" className="rl-ico" onClick={() => p.setPagina(p.pagina - 1)} disabled={p.pagina === 0} aria-label="Página anterior">
+          <ChevronLeft size={16} aria-hidden />
+        </button>
+        <span aria-live="polite">
+          {p.pagina + 1} / {p.paginas}
+        </span>
+        <button type="button" className="rl-ico" onClick={() => p.setPagina(p.pagina + 1)} disabled={p.pagina >= p.paginas - 1} aria-label="Página siguiente">
+          <ChevronRight size={16} aria-hidden />
+        </button>
+      </span>
+    </nav>
+  );
 }
 
 type Encabezado = string | { label: string; num: true };
 const num = (label: string): Encabezado => ({ label, num: true });
 
-/** Tabla con desplazamiento horizontal en el celular; los estilos van en la tabla y no en cada celda, para no inflar listas largas. */
-function Tabla({ etiqueta, encabezados, minWidth = 480, children }: { etiqueta: string; encabezados: Encabezado[]; minWidth?: number; children: ReactNode }) {
+/** Tabla con desplazamiento horizontal en el celular. */
+function Tabla({ etiqueta, encabezados, minWidth = 560, children }: { etiqueta: string; encabezados: Encabezado[]; minWidth?: number; children: ReactNode }) {
   return (
-    // relative: los sr-only (position: absolute) de las celdas se recortan aquí; si no, ensanchan la página y el celular la aleja.
-    <div className="relative overflow-x-auto" role="region" aria-label={etiqueta} tabIndex={0}>
-      <table
-        className="w-full border-collapse [&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_th]:px-3 [&_th]:py-2 [&_tr]:border-b [&_tr]:border-(--field-border)"
-        style={{ minWidth, fontFamily: "var(--font-ui)", fontSize: "var(--text-base)", color: "var(--field-text)" }}
-      >
+    <div className="rl-tabla-wrap" role="region" aria-label={etiqueta} tabIndex={0}>
+      <table className="rl-tabla" style={{ minWidth }}>
         <thead>
           <tr>
             {encabezados.map((e) => {
               const { label, num: esNum } = typeof e === "string" ? { label: e, num: false } : e;
               return (
-                <th key={label} scope="col" className={`whitespace-nowrap ${esNum ? "text-right" : "text-left"}`} style={labelStyle}>
+                <th key={label} scope="col" className={esNum ? "num" : undefined}>
                   {label}
                 </th>
               );
@@ -96,209 +181,425 @@ function Tabla({ etiqueta, encabezados, minWidth = 480, children }: { etiqueta: 
   );
 }
 
-function Dato({ etiqueta, valor, detalle }: { etiqueta: string; valor: ReactNode; detalle?: ReactNode }) {
+function Unidad({ eco, vehiculo }: { eco: string; vehiculo?: string | null }) {
   return (
-    <div className="rounded-lg p-3" style={{ background: "var(--color-surface-3)" }}>
-      <div style={labelStyle}>{etiqueta}</div>
-      <div className="mt-1 tabular-nums" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-2xl)", fontWeight: 700, color: "var(--sidebar-text-active)" }}>
-        {valor}
-      </div>
-      {detalle && <div className="mt-1" style={textoSuave}>{detalle}</div>}
+    <>
+      <span className="rl-eco">{eco}</span>
+      {vehiculo && <span className="rl-tenue"> · {vehiculo}</span>}
+    </>
+  );
+}
+
+function TablaUnidades({ filas, columnaDetalle, conProyecto, porPagina = 10 }: { filas: UnidadReporteItem[]; columnaDetalle: string; conProyecto: boolean; porPagina?: number }) {
+  const p = usePagina(filas, porPagina);
+  return (
+    <div className="rl-tabla-blk">
+      <Tabla etiqueta={columnaDetalle} minWidth={conProyecto ? 560 : 420} encabezados={["Unidad", ...(conProyecto ? ["Proyecto"] : []), columnaDetalle]}>
+        {p.visibles.map((u) => (
+          <tr key={u.numeroEconomico}>
+            <td>
+              <Unidad eco={u.numeroEconomico} vehiculo={u.vehiculo} />
+            </td>
+            {conProyecto && <td>{u.proyecto ?? "—"}</td>}
+            <td>{u.detalle}</td>
+          </tr>
+        ))}
+      </Tabla>
+      <Paginacion p={p} />
     </div>
   );
 }
 
-/** «a + b + c = total»: los conteos se leen cuadrados sin conocer la plataforma. */
-function Ecuacion({ partes, total }: { partes: { n: number; etiqueta: string; gris?: boolean }[]; total: { n: number; etiqueta: string } }) {
-  const termino = (n: number, etiqueta: string, gris?: boolean) => (
-    <span style={gris ? { color: "var(--sidebar-text)" } : undefined}>
-      <strong className="tabular-nums" style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-lg)" }}>{fmtNum(n)}</strong> {etiqueta}
-    </span>
-  );
+/** Las primeras unidades a la vista; la lista completa se abre en la ventana de detalle. */
+function VistaPrevia({ filas, titulo, columnaDetalle, vacio, conProyecto, n = 5 }: { filas: UnidadReporteItem[]; titulo: string; columnaDetalle: string; vacio: string; conProyecto: boolean; n?: number }) {
+  const { abrir } = useTablero();
+  if (filas.length === 0) return <Vacio>{vacio}</Vacio>;
   return (
-    <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1" style={texto}>
+    <>
+      <ul className="rl-lista">
+        {filas.slice(0, n).map((u) => (
+          <li key={u.numeroEconomico}>
+            <span className="rl-eco">{u.numeroEconomico}</span>
+            <span>
+              {u.detalle}
+              {conProyecto && u.proyecto && <span className="rl-tenue"> · {u.proyecto}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="rl-link" onClick={() => abrir(`${titulo} (${fmtNum(filas.length)})`, <TablaUnidades filas={filas} columnaDetalle={columnaDetalle} conProyecto={conProyecto} porPagina={15} />)}>
+        {filas.length > n ? `Ver las ${fmtNum(filas.length)}` : "Ver en tabla"}
+        <ChevronRight size={14} aria-hidden />
+      </button>
+    </>
+  );
+}
+
+/** «a + b = total»: los conteos se leen cuadrados sin conocer la plataforma. */
+function Ecuacion({ partes, total }: { partes: { n: number; etiqueta: string; color: string }[]; total: { n: number; etiqueta: string } }) {
+  return (
+    <p className="rl-ecuacion">
       {partes.map((p, i) => (
-        <span key={p.etiqueta} className="inline-flex items-baseline gap-x-2">
-          {i > 0 && <span style={textoSuave}>+</span>}
-          {termino(p.n, p.etiqueta, p.gris)}
+        <span key={p.etiqueta}>
+          {i > 0 && <span className="rl-tenue">+</span>}
+          <i style={{ background: p.color }} aria-hidden />
+          <b>{fmtNum(p.n)}</b> {p.etiqueta}
         </span>
       ))}
-      <span style={textoSuave}>=</span>
-      {termino(total.n, total.etiqueta)}
+      <span>
+        <span className="rl-tenue">=</span> <b>{fmtNum(total.n)}</b> {total.etiqueta}
+      </span>
     </p>
   );
 }
 
 /** % del presupuesto: verde hasta 100 %, rojo solo si se excede; sin presupuesto, gris. */
-function PctPresupuesto({ pct }: { pct: number | null }) {
-  const estado = estadoPresupuesto(pct);
+function EstadoPresupuesto({ pct }: { pct: number | null }) {
+  const e = estadoPresupuesto(pct);
+  if (e === null) return <Pill tono="neutro">Sin presupuesto</Pill>;
   return (
-    <span className="tabular-nums" style={{ fontWeight: 600, color: estado === "excedido" ? "var(--rep-excedido)" : estado === "dentro" ? "var(--rep-ok)" : "var(--sidebar-text)" }}>
-      {pct === null ? "sin presupuesto" : fmtPct(pct)}
-      {estado === "excedido" && <span className="sr-only"> (excedido)</span>}
+    <Pill tono={e === "excedido" ? "excedido" : "ok"}>
+      {e === "excedido" && <AlertTriangle size={11} aria-hidden />}
+      {fmtPct(pct)}
+      {e === "excedido" && <span className="sr-only"> (excedido)</span>}
+    </Pill>
+  );
+}
+
+function EstatusGasto({ estatus }: { estatus: string }) {
+  return (
+    <span className="rl-pill rl-pill-neutro">
+      <i className="rl-dot" style={{ background: COLOR_ESTATUS_GASTO[estatus] ?? "var(--rl-gris)" }} aria-hidden />
+      {etiquetaEstatusGasto(estatus)}
     </span>
   );
 }
 
-/** Ancho topado a 100 %; el % que se muestra junto a la barra va sin tope. */
-function BarraPresupuesto({ pct }: { pct: number | null }) {
+function LeyendaCompacta({ partes }: { partes: Parte[] }) {
   return (
-    <div className="mt-1 h-1.5 rounded-full" style={{ background: "var(--chip)" }} aria-hidden>
-      {pct !== null && (
-        <div className="h-1.5 rounded-full" style={{ width: `${Math.min(100, pct)}%`, background: estadoPresupuesto(pct) === "excedido" ? "var(--color-status-escena)" : "var(--color-status-cerrado)" }} />
-      )}
-    </div>
+    <ul className="rl-ley-c">
+      {partes.map((p) => (
+        <li key={p.clave}>
+          <i style={{ background: p.color }} aria-hidden />
+          {p.etiqueta}
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function CeldasProyecto(f: { disponibles: number; total: number; sla: number | null; gasto: ColumnasGasto; gastoTotal: number; ejercido: number; presupuesto: number; pct: number | null }) {
+// ── KPIs ─────────────────────────────────────────────────────────────────────
+
+function Kpi({ etiqueta, valor, accion, children }: { etiqueta: string; valor: string; accion?: { texto: string; alAbrir: () => void }; children: ReactNode }) {
+  const cuerpo = (
+    <>
+      <span className="rl-kpi-l">
+        {etiqueta}
+        {accion && <ChevronRight size={14} aria-hidden />}
+      </span>
+      <span className="rl-kpi-v">{valor}</span>
+      {children}
+      {accion && <span className="sr-only">. {accion.texto}</span>}
+    </>
+  );
+  return accion ? (
+    <button type="button" className="rl-kpi" onClick={accion.alAbrir}>
+      {cuerpo}
+    </button>
+  ) : (
+    <div className="rl-kpi">{cuerpo}</div>
+  );
+}
+
+function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: EstatusFlota; visibles: Set<SeccionReporteId>; previo: PuntoTendencia | null; conProyecto: boolean; bloquePorProyecto: Record<string, string> }) {
+  const { abrir } = useTablero();
+  // Cada tarjeta abre sus paneles completos (por proyecto, partida, estatus…); solo los de secciones visibles.
+  const ver = (titulo: string, paneles: [SeccionReporteId, (p: PP) => ReactNode][]) => ({
+    texto: `Ver detalle: ${titulo}`,
+    alAbrir: () =>
+      abrir(
+        titulo,
+        <div className="rl-pila">
+          {paneles
+            .filter(([id]) => visibles.has(id))
+            .map(([id, P], i) => (
+              <P key={`${id}-${i}`} d={d} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} />
+            ))}
+        </div>,
+      ),
+  });
+  const c = d.cuadre;
+  const contra = previo ? rangoCorto(previo) : undefined;
+  const ant = (k: "sla" | "gasto" | "ocMonto" | "diarioPct" | "semanalPct" | "disponibles") => (previo ? previo[k] : undefined);
+  const pctAnual = d.presupuestoAnual > 0 ? (d.gastoAcumuladoAnio / d.presupuestoAnual) * 100 : null;
+  const tarjetas: ReactNode[] = [];
+
+  if (visibles.has("disponibilidad")) {
+    tarjetas.push(
+      <Kpi
+        key="disponibles"
+        etiqueta="Unidades disponibles"
+        valor={`${fmtNum(c.disponiblesAlCorte)} / ${fmtNum(c.activas)}`}
+        accion={ver("Unidades disponibles", [["disponibilidad", PanelDisponibilidad], ["disponibilidad", PanelNoDisponibles], ["disponibilidad", PanelFlota]])}
+      >
+        <BarraSegmentada titulo="Unidades al corte" partes={partesUnidades(c)} formato={fmtNum} conPct={false} />
+        <span className="rl-kpi-s">{plural(c.noDisponiblesAlCorte, "no disponible", "no disponibles")} al corte</span>
+        <Delta actual={c.disponiblesAlCorte} anterior={ant("disponibles")} mejorSiSube formato="num" contra={contra} />
+      </Kpi>,
+      <Kpi key="sla" etiqueta="SLA del periodo" valor={fmtPct(d.slaPromedio)} accion={ver("SLA del periodo", [["disponibilidad", PanelPorProyecto], ["disponibilidad", PanelDisponibilidad], ["mesVsMes", PanelMesVsMes]])}>
+        <Medidor pct={d.slaPromedio} />
+        <span className="rl-kpi-s">Disponibilidad promedio del periodo</span>
+        <Delta actual={d.slaPromedio} anterior={ant("sla")} mejorSiSube formato="pct" contra={contra} />
+      </Kpi>,
+    );
+  }
+  if (visibles.has("tablaProyectos")) {
+    tarjetas.push(
+      <Kpi key="gasto" etiqueta="Gasto del periodo" valor={mxnCorto(d.gastoTotal)} accion={ver("Gasto del periodo", [["tablaProyectos", PanelGastoPeriodo], ["tablaProyectos", PanelPorProyecto], ["mesVsMes", PanelMesVsMes]])}>
+        <BarraSegmentada titulo="Gasto del periodo por partida" partes={partesGasto(columnasGasto(d.gastoPorCategoria))} formato={fmtMxn} />
+        <span className="rl-kpi-s">Mes en curso: {mxnCorto(d.gastoTotalMes)}</span>
+        <Delta actual={d.gastoTotal} anterior={ant("gasto")} mejorSiSube={false} formato="mxn" contra={contra} />
+      </Kpi>,
+    );
+  }
+  if (visibles.has("presupuestoPartidas")) {
+    tarjetas.push(
+      <Kpi key="presupuesto" etiqueta="Presupuesto anual ejercido" valor={pctAnual === null ? "Sin presupuesto" : fmtPct(pctAnual)} accion={ver("Presupuesto anual vs. ejercido", [["presupuestoPartidas", PanelPresupuesto], ["presupuestoPartidas", PanelPorProyecto]])}>
+        <Medidor pct={pctAnual} tono={tonoPresupuesto(pctAnual)} />
+        <span className="rl-kpi-s">
+          {fmtMxnCompacto(d.gastoAcumuladoAnio)} de {fmtMxnCompacto(d.presupuestoAnual)}
+          {estadoPresupuesto(pctAnual) === "excedido" && <Pill tono="excedido">Excedido</Pill>}
+        </span>
+      </Kpi>,
+    );
+  }
+  if (visibles.has("ocSinPagar")) {
+    const o = d.ocSinPagar;
+    tarjetas.push(
+      <Kpi key="oc" etiqueta="OC sin pagar" valor={fmtNum(o.total)} accion={ver(`OC sin pagar (${fmtNum(o.total)})`, [["ocSinPagar", PanelOc], ["apoyosComprasFinanzas", PanelApoyos]])}>
+        <BarraSegmentada titulo="OC sin pagar por estatus" partes={partesOc(o)} formato={fmtMxn} />
+        <span className="rl-kpi-s">
+          {mxnCorto(o.monto)}
+          {o.scSinOdc > 0 && ` · ${fmtNum(o.scSinOdc)} SC sin ODC`}
+        </span>
+        <Delta actual={o.monto} anterior={ant("ocMonto")} mejorSiSube={false} formato="mxn" contra={contra} />
+      </Kpi>,
+    );
+  }
+  if (visibles.has("checklistsPendientes")) {
+    const di = d.checklistDiario;
+    const se = d.checklistSemanal;
+    tarjetas.push(
+      <Kpi
+        key="diario"
+        etiqueta="Checklist diario"
+        valor={fmtPct(di.pct)}
+        accion={ver("Checklists", [["checklistsPendientes", PanelChecklists], ["checklistsRealizados", PanelRealizados]])}
+      >
+        <Medidor pct={di.pct} />
+        <span className="rl-kpi-s">{di.diasConCambio === 0 ? "Sin cambios de operador en el periodo" : `${fmtNum(di.diasConDiario)} de ${plural(di.diasConCambio, "día", "días")} con cambio de operador`}</span>
+        <Delta actual={di.pct} anterior={ant("diarioPct")} mejorSiSube formato="pct" contra={contra} />
+      </Kpi>,
+      <Kpi
+        key="semanal"
+        etiqueta="Checklist semanal"
+        valor={fmtPct(se.pct)}
+        accion={ver("Checklists", [["checklistsPendientes", PanelChecklists], ["checklistsRealizados", PanelRealizados]])}
+      >
+        <Medidor pct={se.pct} />
+        <span className="rl-kpi-s">
+          {fmtNum(se.conSemanal)} de {plural(se.disponibles, "unidad disponible", "unidades disponibles")}
+        </span>
+        <Delta actual={se.pct} anterior={ant("semanalPct")} mejorSiSube formato="pct" contra={contra} />
+      </Kpi>,
+    );
+  }
+  if (visibles.has("gpsSinMovimiento")) {
+    tarjetas.push(
+      <Kpi
+        key="gps"
+        etiqueta="Sin movimiento GPS"
+        valor={fmtNum(c.gpsSinMovimiento + c.gpsSinReporte)}
+        accion={ver("GPS del periodo", [["gpsSinMovimiento", PanelGps], ["movimientoSinTurno", PanelSinTurno]])}
+      >
+        <BarraSegmentada titulo="GPS de las unidades activas" partes={partesGps(c)} formato={fmtNum} />
+        <span className="rl-kpi-s">
+          {fmtNum(c.gpsSinMovimiento)} sin movimiento · {fmtNum(c.gpsSinReporte)} sin reporte
+        </span>
+      </Kpi>,
+    );
+  }
+  return tarjetas.length > 0 ? <div className="rl-kpis">{tarjetas}</div> : null;
+}
+
+// ── Tendencia ────────────────────────────────────────────────────────────────
+
+const pctEje = (v: number) => `${fmtNum(v)}%`;
+type Metrica = { id: string; etiqueta: string; formato: (v: number) => string; eje: (v: number) => string; valor: (p: PuntoTendencia) => number | null };
+const METRICAS: Metrica[] = [
+  { id: "sla", etiqueta: "SLA", formato: fmtPct, eje: pctEje, valor: (p) => p.sla },
+  { id: "gasto", etiqueta: "Gasto del periodo", formato: fmtMxn, eje: fmtMxnCompacto, valor: (p) => p.gasto },
+  { id: "oc", etiqueta: "OC sin pagar", formato: fmtMxn, eje: fmtMxnCompacto, valor: (p) => p.ocMonto },
+  { id: "diario", etiqueta: "Checklist diario", formato: fmtPct, eje: pctEje, valor: (p) => p.diarioPct },
+  { id: "semanal", etiqueta: "Checklist semanal", formato: fmtPct, eje: pctEje, valor: (p) => p.semanalPct },
+];
+
+function PanelTendencia({ puntos, token }: { puntos: PuntoTendencia[]; token: string }) {
+  const [id, setId] = useState(METRICAS[0].id);
+  const m = METRICAS.find((x) => x.id === id) ?? METRICAS[0];
+  const filas = puntos.map((p) => ({ p, etiqueta: rangoCorto(p), v: m.valor(p) }));
+  return (
+    <Panel
+      ancho
+      titulo="Tendencia"
+      sub={`Últimos ${fmtNum(puntos.length)} envíos de este reporte, incluido este.`}
+      accion={<Segmentos opciones={METRICAS.map((x) => ({ id: x.id, etiqueta: x.etiqueta }))} valor={id} onChange={setId} etiqueta="Indicador de la tendencia" />}
+    >
+      <GraficaTendencia titulo={m.etiqueta} formato={m.formato} formatoEje={m.eje} puntos={filas.map(({ p, etiqueta, v }) => ({ clave: p.token, etiqueta, valor: v, actual: p.token === token }))} />
+      <details className="rl-detalles">
+        <summary>Ver como tabla</summary>
+        <Tabla etiqueta={`Tendencia: ${m.etiqueta}`} minWidth={320} encabezados={["Periodo", num(m.etiqueta)]}>
+          {filas.map(({ p, etiqueta, v }) => (
+            <tr key={p.token}>
+              <td>
+                {p.token === token ? (
+                  <b>{etiqueta} (este reporte)</b>
+                ) : (
+                  // Navegación completa: cada foto es otra página, con su propio agente y PDF.
+                  <a href={`/r/${p.token}`} className="rl-enlace">
+                    {etiqueta}
+                  </a>
+                )}
+              </td>
+              <td className="num">{v === null ? "—" : m.formato(v)}</td>
+            </tr>
+          ))}
+        </Tabla>
+      </details>
+    </Panel>
+  );
+}
+
+// ── Paneles por sección ─────────────────────────────────────────────────────
+
+type PP = { d: EstatusFlota; conProyecto: boolean; bloquePorProyecto: Record<string, string> };
+
+function PanelResumen({ d }: PP) {
+  const id = useId();
+  return (
+    <section className="rl-panel rl-ancho rl-insight" aria-labelledby={id}>
+      <header className="rl-panel-hd">
+        <div className="rl-insight-t">
+          <span className="rl-insight-ico" aria-hidden>
+            <Sparkles size={16} />
+          </span>
+          <div>
+            <h2 id={id}>Resumen del periodo</h2>
+            <p className="rl-sub">Lo más importante del reporte, armado con reglas fijas a partir de sus datos.</p>
+          </div>
+        </div>
+      </header>
+      {d.resumenTexto.length === 0 ? (
+        <Vacio>Sin resumen para este periodo.</Vacio>
+      ) : (
+        <ul className="rl-insight-l">
+          {d.resumenTexto.map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+type Col = "proyecto" | "sla" | "gasto" | "presupuesto";
+type Orden = { col: Col; desc: boolean };
+const COLS_NUM: { id: Col; label: string }[] = [
+  { id: "sla", label: "SLA" },
+  { id: "gasto", label: "Gasto del periodo" },
+  { id: "presupuesto", label: "Presupuesto anual" },
+];
+const valorCol = (f: FilaProyectoReporte, col: Col): number | string =>
+  col === "proyecto" ? f.proyecto : col === "sla" ? (f.slaPromedio ?? -1) : col === "gasto" ? f.gastoTotal : (f.pctPresupuestoAnual ?? -1);
+
+function OrdenBtn({ col, label, orden, setOrden }: { col: Col; label: string; orden: Orden; setOrden: (f: (o: Orden) => Orden) => void }) {
+  return (
+    <button type="button" className="rl-th-btn" onClick={() => setOrden((o) => ({ col, desc: o.col === col ? !o.desc : col !== "proyecto" }))}>
+      {label}
+      <span aria-hidden>{orden.col === col ? (orden.desc ? " ↓" : " ↑") : ""}</span>
+    </button>
+  );
+}
+
+function CeldasProyecto({ disponibles, total, sla, gasto, gastoTotal, ejercido, presupuesto, pct }: { disponibles: number; total: number; sla: number | null; gasto: ColumnasGasto; gastoTotal: number; ejercido: number; presupuesto: number; pct: number | null }) {
   return (
     <>
-      <td className={NUM}>
-        {fmtNum(f.disponibles)}/{fmtNum(f.total)}
+      <td className="num" data-label="Disp. / total">
+        {fmtNum(disponibles)}/{fmtNum(total)}
       </td>
-      <td className={NUM}>{fmtPct(f.sla)}</td>
-      <td className={NUM}>{fmtMxn(f.gasto.gasolina)}</td>
-      <td className={NUM}>{fmtMxn(f.gasto.casetas)}</td>
-      <td className={NUM}>{fmtMxn(f.gasto.mantenimiento)}</td>
-      <td className={NUM}>{fmtMxn(f.gasto.otros)}</td>
-      <td className={NUM} style={fila}>
-        {fmtMxn(f.gastoTotal)}
+      <td className="num" data-label="SLA">
+        <span className="rl-celda">
+          {fmtPct(sla)}
+          <Medidor pct={sla} grosor={4} />
+        </span>
       </td>
-      <td className={NUM}>
-        {fmtMxnCompacto(f.ejercido)}
-        {f.pct !== null && ` / ${fmtMxnCompacto(f.presupuesto)}`} · <PctPresupuesto pct={f.pct} />
-        <BarraPresupuesto pct={f.pct} />
+      <td className="num" data-label="Gasto del periodo">
+        <span className="rl-celda">
+          {fmtMxn(gastoTotal)}
+          <BarraSegmentada titulo="Gasto del periodo por partida" partes={partesGasto(gasto)} formato={fmtMxn} grosor={6} />
+        </span>
+      </td>
+      <td className="num" data-label="Presupuesto anual">
+        <span className="rl-celda">
+          <span>
+            {fmtMxnCompacto(ejercido)}
+            {presupuesto > 0 && <span className="rl-tenue"> / {fmtMxnCompacto(presupuesto)}</span>} <EstadoPresupuesto pct={pct} />
+          </span>
+          <Medidor pct={pct} tono={tonoPresupuesto(pct)} grosor={6} />
+        </span>
       </td>
     </>
   );
 }
 
-function TablaUnidades({ etiqueta, filas, columnaDetalle, vacio }: { etiqueta: string; filas: UnidadReporteItem[]; columnaDetalle: string; vacio: string }) {
+function PanelPorProyecto({ d, bloquePorProyecto }: PP) {
+  const [orden, setOrden] = useState<Orden>({ col: "gasto", desc: true });
+  if (d.filasProyecto.length <= 1) return null;
+  const filas = [...d.filasProyecto].sort((a, b) => {
+    const va = valorCol(a, orden.col);
+    const vb = valorCol(b, orden.col);
+    const c = typeof va === "string" && typeof vb === "string" ? va.localeCompare(vb, "es") : Number(va) - Number(vb);
+    return orden.desc ? -c : c;
+  });
+  const t = totalFilasProyecto(d.filasProyecto);
+  const sort = (col: Col) => (orden.col === col ? (orden.desc ? "descending" : "ascending") : undefined);
   return (
-    <div className="flex flex-col gap-2">
-      <h4 style={subtitulo}>
-        {etiqueta} ({fmtNum(filas.length)})
-      </h4>
-      {filas.length === 0 ? (
-        <Vacio>{vacio}</Vacio>
-      ) : (
-        <Tabla etiqueta={etiqueta} encabezados={["Unidad", "Proyecto", columnaDetalle]}>
-          {filas.map((u) => (
-            <tr key={u.numeroEconomico}>
-              <td>
-                <strong>{u.numeroEconomico}</strong>
-                {u.vehiculo && <span style={textoSuave}> · {u.vehiculo}</span>}
-              </td>
-              <td>{u.proyecto ?? "—"}</td>
-              <td>{u.detalle}</td>
+    <Panel ancho titulo="Por proyecto" sub="Toca un proyecto para ver su detalle. Presupuesto: lo ejercido del 1 de enero al corte contra el anual." accion={<LeyendaCompacta partes={partesGasto(columnasGasto([]))} />}>
+      <div className="rl-tabla-wrap" role="region" aria-label="Por proyecto" tabIndex={0}>
+        <table className="rl-tabla rl-tabla-proy">
+          <thead>
+            <tr>
+              <th scope="col" aria-sort={sort("proyecto")}>
+                <OrdenBtn col="proyecto" label="Proyecto" orden={orden} setOrden={setOrden} />
+              </th>
+              <th scope="col" className="num">
+                Disp. / total
+              </th>
+              {COLS_NUM.map((c) => (
+                <th key={c.id} scope="col" className="num" aria-sort={sort(c.id)}>
+                  <OrdenBtn col={c.id} label={c.label} orden={orden} setOrden={setOrden} />
+                </th>
+              ))}
             </tr>
-          ))}
-        </Tabla>
-      )}
-    </div>
-  );
-}
-
-function TablaApoyos({ etiqueta, items }: { etiqueta: string; items: ApoyoReporteItem[] }) {
-  return (
-    <div className="flex flex-col gap-2">
-      <h4 style={subtitulo}>
-        {etiqueta} ({plural(items.length, "solicitud", "solicitudes")} · {fmtMxn(items.reduce((a, x) => a + x.costo, 0))})
-      </h4>
-      {items.length === 0 ? (
-        <Vacio>Sin solicitudes registradas.</Vacio>
-      ) : (
-        <Tabla etiqueta={etiqueta} minWidth={860} encabezados={["Fecha", "Unidad", "Proyecto", "Concepto", "Proveedor", "Estatus", "ODC / SC", num("Importe")]}>
-          {items.map((a) => (
-            <tr key={a.id}>
-              <td className="whitespace-nowrap">{fmtFecha(a.fecha)}</td>
-              <td>{a.numeroEconomico ?? "—"}</td>
-              <td>{a.proyecto ?? "—"}</td>
-              <td>{a.descripcion ?? a.servicio ?? etiquetaPartida(a.categoria)}</td>
-              <td>{a.proveedor ?? "—"}</td>
-              <td>{ESTATUS_GASTO_LABEL[a.estatus] ?? a.estatus}</td>
-              <td>{[a.odc && `ODC: ${a.odc}`, a.sc && `SC: ${a.sc}`].filter(Boolean).join(" · ") || "—"}</td>
-              <td className={NUM}>{fmtMxn(a.costo)}</td>
-            </tr>
-          ))}
-        </Tabla>
-      )}
-    </div>
-  );
-}
-
-function CampoExtra({ c, titulo, detalle, valorKpi, filas }: { c: CampoExtraResultado; titulo: string; detalle: string; valorKpi?: number; filas?: { label: string; valor: number }[] }) {
-  if (c.tipoVisualizacion === "kpi") {
-    const color = colorParaValor(valorKpi ?? 0, c.campoLabel, c.reglasColor);
-    return <Dato etiqueta={titulo} valor={<span style={color ? { color } : undefined}>{formatearValorBI(valorKpi ?? 0, c.sufijo)}</span>} detalle={detalle} />;
-  }
-  const lista = filas ?? [];
-  const max = Math.max(0, ...lista.map((f) => f.valor));
-  const promedio = promedioDe(lista.map((f) => f.valor));
-  return (
-    <div className="flex flex-col gap-2 rounded-lg p-3" style={{ background: "var(--color-surface-3)" }}>
-      <div style={labelStyle}>{titulo}</div>
-      {lista.length === 0 ? (
-        <Vacio>Sin datos.</Vacio>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {lista.map((f) => (
-            <li key={f.label}>
-              <div className="flex justify-between gap-2" style={{ ...texto, fontSize: "var(--text-sm)" }}>
-                <span>{f.label}</span>
-                <span className="tabular-nums">{formatearValorBI(f.valor, c.sufijo)}</span>
-              </div>
-              <div className="mt-1 h-1.5 rounded-full" style={{ background: "var(--chip)" }} aria-hidden>
-                <div className="h-1.5 rounded-full" style={{ width: `${max > 0 ? Math.max(2, (f.valor / max) * 100) : 0}%`, background: colorParaValor(f.valor, f.label, c.reglasColor, promedio) ?? "var(--color-primary)" }} />
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div style={textoSuave}>{detalle}</div>
-    </div>
-  );
-}
-
-type Contenido = { resumen: ReactNode; contenido: ReactNode } | null;
-
-/** Un renderizador por sección (mismo id que el configurador). null = no se pinta (p. ej. sin datos adicionales elegidos). */
-const SECCIONES: Record<SeccionReporteId, (d: EstatusFlota, anclas: Map<string, string>) => Contenido> = {
-  resumenBreve: (d) => ({
-    resumen: d.resumenTexto[0] ?? "Sin resumen para este periodo.",
-    contenido:
-      d.resumenTexto.length === 0 ? (
-        <Vacio>Sin resumen para este periodo.</Vacio>
-      ) : (
-        <ul className="flex list-disc flex-col gap-1.5 pl-5" style={texto}>
-          {d.resumenTexto.map((t, i) => (
-            <li key={i}>{t}</li>
-          ))}
-        </ul>
-      ),
-  }),
-
-  tablaProyectos: (d, anclas) => {
-    const t = totalFilasProyecto(d.filasProyecto);
-    return {
-      resumen: `${plural(d.filasProyecto.length, "proyecto", "proyectos")} · ${fmtMxnCompacto(t.gastoTotal)} de gasto en el periodo`,
-      contenido:
-        d.filasProyecto.length === 0 ? (
-          <Vacio>Sin proyectos en este alcance.</Vacio>
-        ) : (
-          <Tabla
-            etiqueta="Por proyecto"
-            minWidth={940}
-            encabezados={["Proyecto", num("Unidades disp./total"), num("SLA"), num("Gasolina"), num("Casetas"), num("Mantenimiento"), num("Otros"), num("Total del periodo"), num("Ejercido anual / presupuesto")]}
-          >
-            {d.filasProyecto.map((f, i) => {
-              const ancla = anclas.get(f.proyecto);
+          </thead>
+          <tbody>
+            {filas.map((f) => {
+              const id = bloquePorProyecto[f.proyecto];
               return (
-                <FilaEnlace key={`${f.proyecto}-${i}`} destino={ancla}>
-                  <td className="min-w-36">
-                    {ancla ? (
-                      <a href={`#${ancla}`} className="underline-offset-2 hover:underline" style={{ color: "var(--rep-enlace)", fontWeight: 600 }}>
+                <tr key={f.proyecto} className={id ? "rl-fila-enlace" : undefined} onClick={id ? (e) => !(e.target as HTMLElement).closest("a") && irABloque(id) : undefined}>
+                  <td>
+                    {id ? (
+                      <a href={`#${id}`} className="rl-enlace" onClick={() => window.scrollTo({ top: 0 })}>
                         {f.proyecto}
                       </a>
                     ) : (
@@ -306,420 +607,748 @@ const SECCIONES: Record<SeccionReporteId, (d: EstatusFlota, anclas: Map<string, 
                     )}
                   </td>
                   <CeldasProyecto disponibles={f.disponiblesAlCorte} total={f.totalUnidades} sla={f.slaPromedio} gasto={columnasGasto(f.gastoPorCategoria)} gastoTotal={f.gastoTotal} ejercido={f.gastoAcumuladoAnio} presupuesto={f.presupuestoAnual} pct={f.pctPresupuestoAnual} />
-                </FilaEnlace>
+                </tr>
               );
             })}
-            {d.filasProyecto.length > 1 && (
-              <tr style={fila}>
-                <td>Total</td>
-                <CeldasProyecto disponibles={t.disponiblesAlCorte} total={t.totalUnidades} sla={d.slaPromedio} gasto={t.gasto} gastoTotal={t.gastoTotal} ejercido={t.gastoAcumuladoAnio} presupuesto={t.presupuestoAnual} pct={t.pctPresupuestoAnual} />
-              </tr>
-            )}
-          </Tabla>
-        ),
-    };
-  },
+          </tbody>
+          <tfoot>
+            <tr>
+              <td>Total</td>
+              <CeldasProyecto disponibles={t.disponiblesAlCorte} total={t.totalUnidades} sla={d.slaPromedio} gasto={t.gasto} gastoTotal={t.gastoTotal} ejercido={t.gastoAcumuladoAnio} presupuesto={t.presupuestoAnual} pct={t.pctPresupuestoAnual} />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </Panel>
+  );
+}
 
-  disponibilidad: (d) => {
-    const c = d.cuadre;
-    return {
-      resumen: `SLA ${fmtPct(d.slaPromedio)} · ${fmtNum(c.disponiblesAlCorte)} de ${plural(c.activas, "unidad disponible", "unidades disponibles")} al corte`,
-      contenido: (
-        <>
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,14rem)_1fr]">
-            <Dato etiqueta="SLA del periodo" valor={fmtPct(d.slaPromedio)} detalle={`Disponibilidad promedio del ${fmtFecha(d.desde)} al ${fmtFecha(d.hasta)}`} />
-            <div className="flex flex-col justify-center gap-2 rounded-lg p-3" style={{ background: "var(--color-surface-3)" }}>
-              <div style={labelStyle}>Unidades al corte del {fmtFecha(d.hasta)}</div>
-              <Ecuacion
-                partes={[
-                  { n: c.disponiblesAlCorte, etiqueta: "disponibles" },
-                  { n: c.noDisponiblesAlCorte, etiqueta: "no disponibles", gris: true },
-                ]}
-                total={{ n: c.activas, etiqueta: "activas" }}
-              />
-              {d.porMotivo.length > 0 && <p style={textoSuave}>No disponibles por motivo: {d.porMotivo.map((m) => `${etiquetaMotivo(m.motivo)} ${fmtNum(m.cantidad)}`).join(" · ")}</p>}
-              {c.bajas > 0 && <p style={textoSuave}>De {plural(c.registradas, "unidad registrada", "unidades registradas")}, {plural(c.bajas, "está dada de baja y no cuenta", "están dadas de baja y no cuentan")}.</p>}
-            </div>
+function PanelGastoPeriodo({ d }: PP) {
+  const partes = partesGasto(columnasGasto(d.gastoPorCategoria));
+  const otros = d.gastoPorCategoria.filter((x) => grupoGasto(x.categoria) === "otros" && x.monto > 0).sort((a, b) => b.monto - a.monto);
+  return (
+    <Panel titulo="Gasto del periodo por partida" sub={`Del ${fmtFecha(d.desde)} al ${fmtFecha(d.hasta)}, sin cancelados. Mes en curso: ${fmtMxn(d.gastoTotalMes)}.`}>
+      <BarraSegmentada titulo="Gasto del periodo por partida" partes={partes} formato={fmtMxn} grosor={12} />
+      <LeyendaPartes partes={partes} formato={fmtMxn} />
+      <p className="rl-total">
+        <span>Total del periodo</span>
+        <b>{fmtMxn(d.gastoTotal)}</b>
+      </p>
+      {otros.length > 0 && <p className="rl-nota">En «Otros»: {otros.map((o) => `${etiquetaPartida(o.categoria)} ${fmtMxnCompacto(o.monto)}`).join(" · ")}</p>}
+    </Panel>
+  );
+}
+
+function PanelesProyectos(p: PP) {
+  return (
+    <>
+      <PanelPorProyecto {...p} />
+      <PanelGastoPeriodo {...p} />
+    </>
+  );
+}
+
+function PanelDisponibilidad({ d, conProyecto }: PP) {
+  const { abrir } = useTablero();
+  const c = d.cuadre;
+  const motivos = [...d.porMotivo].sort((a, b) => b.cantidad - a.cantidad);
+  const max = Math.max(1, ...motivos.map((m) => m.cantidad));
+  return (
+    <Panel titulo="Disponibilidad" sub={`Unidades al corte del ${fmtFecha(d.hasta)}. El SLA del periodo va arriba, en su tarjeta.`}>
+      <BarraSegmentada titulo="Unidades al corte" partes={partesUnidades(c)} formato={fmtNum} grosor={12} conPct={false} />
+      <Ecuacion
+        partes={[
+          { n: c.disponiblesAlCorte, etiqueta: "disponibles", color: "var(--s1)" },
+          { n: c.noDisponiblesAlCorte, etiqueta: "no disponibles", color: "var(--rl-gris)" },
+        ]}
+        total={{ n: c.activas, etiqueta: "activas" }}
+      />
+      {motivos.length > 0 && (
+        <div>
+          <h3 className="rl-h3">No disponibles por motivo</h3>
+          <div className="rl-hbars">
+            {motivos.map((m) => (
+              <button
+                key={m.motivo}
+                type="button"
+                className="rl-hbar"
+                onClick={() => abrir(`No disponibles: ${etiquetaMotivo(m.motivo)} (${fmtNum(m.cantidad)})`, <TablaNoDisponibles items={d.indisponibilidadDetalle.filter((u) => u.motivo === m.motivo)} conProyecto={conProyecto} />)}
+              >
+                <span className="rl-hbar-n">{etiquetaMotivo(m.motivo)}</span>
+                <span className="rl-hbar-t">
+                  <span className="rl-hbar-f" style={{ width: `${(m.cantidad / max) * 100}%` }} />
+                </span>
+                <span className="rl-hbar-v">{fmtNum(m.cantidad)}</span>
+              </button>
+            ))}
           </div>
-          {c.notas.length > 0 && (
-            <ul className="flex list-disc flex-col gap-1 pl-5" style={textoSuave}>
-              {c.notas.map((n, i) => (
-                <li key={i}>{n}</li>
-              ))}
+        </div>
+      )}
+      {c.bajas > 0 && (
+        <p className="rl-nota">
+          De {plural(c.registradas, "unidad registrada", "unidades registradas")}, {plural(c.bajas, "está dada de baja y no cuenta", "están dadas de baja y no cuentan")}.
+        </p>
+      )}
+      {c.notas.length > 0 && (
+        <details className="rl-detalles">
+          <summary>Cómo se calcula cada cifra</summary>
+          <ul className="rl-notas">
+            {c.notas.map((n, i) => (
+              <li key={i}>{n}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </Panel>
+  );
+}
+
+function PanelPresupuesto({ d }: PP) {
+  const pctTotal = d.presupuestoAnual > 0 ? (d.gastoAcumuladoAnio / d.presupuestoAnual) * 100 : null;
+  // Las más ejercidas arriba; las partidas sin presupuesto, al final.
+  const partidas = [...d.presupuestoPorPartida].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+  const excedidas = partidas.filter((p) => estadoPresupuesto(p.pct) === "excedido").length;
+  const renglones = [
+    ...partidas.map((p) => ({ ...p, etiqueta: etiquetaPartida(p.categoria), total: false })),
+    { categoria: "total", etiqueta: "Total del año", presupuestoAnual: d.presupuestoAnual, ejercido: d.gastoAcumuladoAnio, pct: pctTotal, total: true },
+  ];
+  return (
+    <Panel
+      titulo="Presupuesto anual vs. ejercido"
+      sub={`Del 1 de enero al ${fmtFecha(d.hasta)}. Verde mientras no se pase; rojo solo si se excede.`}
+      accion={
+        excedidas > 0 ? (
+          <Pill tono="excedido">
+            <AlertTriangle size={11} aria-hidden />
+            {plural(excedidas, "partida excedida", "partidas excedidas")}
+          </Pill>
+        ) : undefined
+      }
+    >
+      {partidas.length === 0 ? (
+        <Vacio>Sin presupuesto ni gasto por partida en el año.</Vacio>
+      ) : (
+        <ul className="rl-metros">
+          {renglones.map((p) => (
+            <li key={p.categoria} className={p.total ? "rl-metro rl-metro-total" : "rl-metro"}>
+              <span className="rl-metro-hd">
+                <span>{p.etiqueta}</span>
+                <span className="rl-metro-v">
+                  {fmtMxnCompacto(p.ejercido)}
+                  {p.presupuestoAnual > 0 && <span className="rl-tenue"> de {fmtMxnCompacto(p.presupuestoAnual)}</span>}
+                  <EstadoPresupuesto pct={p.pct} />
+                </span>
+              </span>
+              <Medidor pct={p.pct} tono={tonoPresupuesto(p.pct)} grosor={p.total ? 10 : 8} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function PanelMesVsMes({ d }: PP) {
+  const m = d.mesVsMes;
+  if (!m) {
+    return (
+      <Panel titulo="Mes contra mes">
+        <Vacio>Sin un mes completo anterior para comparar.</Vacio>
+      </Panel>
+    );
+  }
+  const cambios = m.filas.map(cambioMes);
+  return (
+    <Panel
+      titulo="Mes contra mes"
+      sub={`${m.mesActual.etiqueta.charAt(0).toUpperCase()}${m.mesActual.etiqueta.slice(1)} contra ${m.mesAnterior.etiqueta}, meses completos: ${cambios.filter((c) => c?.mejora === true).length} mejoran · ${cambios.filter((c) => c?.mejora === false).length} empeoran. Verde si mejora; gris si empeora.`}
+    >
+      <div className="rl-mes">
+        {m.filas.map((f) => (
+          <div key={f.indicador} className="rl-mes-c">
+            <span className="rl-mes-l">{f.indicador}</span>
+            <span className="rl-mes-v">{fmtValorMes(f.actual, f.formato)}</span>
+            <span className="rl-tenue">
+              {m.mesAnterior.etiqueta}: {fmtValorMes(f.anterior, f.formato)}
+            </span>
+            <Delta actual={f.actual} anterior={f.anterior} mejorSiSube={f.mejorSiSube} formato={f.formato} />
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+function PanelFlota({ d }: PP) {
+  const tipos = TIPOS.filter((t) => d.flotaPorProyecto.some((p) => (p.porTipo[t] ?? 0) > 0));
+  const partesDe = (porTipo: Partial<Record<Tipo, number>>): Parte[] => tipos.map((t) => ({ clave: t, etiqueta: TIPO_VEHICULO_LABEL[t], valor: porTipo[t] ?? 0, color: COLOR_TIPO[t] }));
+  const totalPorTipo: Partial<Record<Tipo, number>> = {};
+  for (const p of d.flotaPorProyecto) for (const t of tipos) totalPorTipo[t] = (totalPorTipo[t] ?? 0) + (p.porTipo[t] ?? 0);
+  const total = d.flotaPorProyecto.reduce((a, p) => a + p.total, 0);
+  const max = Math.max(1, ...d.flotaPorProyecto.map((p) => p.total));
+  return (
+    <Panel titulo="Flota por proyecto" sub={`${plural(total, "unidad activa", "unidades activas")}, por tipo de vehículo`}>
+      {d.flotaPorProyecto.length === 0 ? (
+        <Vacio>Sin unidades activas.</Vacio>
+      ) : (
+        <>
+          <BarraSegmentada titulo="Flota por tipo" partes={partesDe(totalPorTipo)} formato={fmtNum} grosor={12} />
+          <LeyendaPartes partes={partesDe(totalPorTipo)} formato={fmtNum} />
+          {d.flotaPorProyecto.length > 1 && (
+            <ul className="rl-barras-proy">
+              {[...d.flotaPorProyecto]
+                .sort((a, b) => b.total - a.total)
+                .map((p) => (
+                  <li key={p.proyecto}>
+                    <span className="rl-barras-proy-n">{p.proyecto}</span>
+                    {/* Largo proporcional al total: los proyectos se comparan en un mismo eje. */}
+                    <span className="rl-barras-proy-b" style={{ width: `${(p.total / max) * 100}%` }}>
+                      <BarraSegmentada titulo={p.proyecto} partes={partesDe(p.porTipo)} formato={fmtNum} grosor={8} />
+                    </span>
+                    <b>{fmtNum(p.total)}</b>
+                  </li>
+                ))}
             </ul>
           )}
         </>
-      ),
-    };
-  },
+      )}
+    </Panel>
+  );
+}
 
-  presupuestoPartidas: (d) => {
-    const pctTotal = d.presupuestoAnual > 0 ? (d.gastoAcumuladoAnio / d.presupuestoAnual) * 100 : null;
-    const excedidas = d.presupuestoPorPartida.filter((p) => estadoPresupuesto(p.pct) === "excedido").length;
-    return {
-      resumen: (
+function PanelProximos({ d, conProyecto }: PP) {
+  const { abrir } = useTablero();
+  const lista = (items: EstatusFlota["proximosServicios"]) => (
+    <ul className="rl-agenda">
+      {items.map((s, i) => (
+        <li key={`${s.numeroEconomico}-${i}`}>
+          <span className="rl-fecha-chip" aria-hidden>
+            <b>{FMT_DIA.format(s.fecha)}</b>
+            <span>{FMT_MES.format(s.fecha)}</span>
+          </span>
+          <span>
+            <span className="sr-only">{fmtFecha(s.fecha)}: </span>
+            <span className="rl-eco">{s.numeroEconomico}</span> · {etiquetaPartida(s.categoria)}
+            {conProyecto && s.proyecto && <span className="rl-tenue"> · {s.proyecto}</span>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+  const n = d.proximosServicios.length;
+  return (
+    <Panel titulo="Próximos servicios" sub="Mantenimiento programado en los próximos 7 días">
+      {n === 0 ? (
+        <Vacio>Sin mantenimiento programado en los próximos 7 días.</Vacio>
+      ) : (
         <>
-          Ejercido {fmtMxnCompacto(d.gastoAcumuladoAnio)} de {fmtMxnCompacto(d.presupuestoAnual)} ({fmtPct(pctTotal)})
-          {excedidas > 0 && <span style={{ color: "var(--rep-excedido)", fontWeight: 600 }}> · {plural(excedidas, "partida excedida", "partidas excedidas")}</span>}
+          {lista(d.proximosServicios.slice(0, 6))}
+          {n > 6 && (
+            <button type="button" className="rl-link" onClick={() => abrir(`Próximos servicios (${fmtNum(n)})`, lista(d.proximosServicios))}>
+              Ver los {fmtNum(n)}
+              <ChevronRight size={14} aria-hidden />
+            </button>
+          )}
         </>
-      ),
-      contenido:
-        d.presupuestoPorPartida.length === 0 ? (
-          <Vacio>Sin presupuesto ni gasto por partida en el año.</Vacio>
-        ) : (
-          <ul className="flex flex-col gap-3" style={texto}>
-            {[...d.presupuestoPorPartida.map((p) => ({ ...p, etiqueta: etiquetaPartida(p.categoria) })), { categoria: "total", etiqueta: "Total del año", presupuestoAnual: d.presupuestoAnual, ejercido: d.gastoAcumuladoAnio, pct: pctTotal }].map((p) => (
-              <li key={p.categoria} style={p.categoria === "total" ? fila : undefined}>
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <span>{p.etiqueta}</span>
-                  <span className="tabular-nums" style={{ fontSize: "var(--text-sm)" }}>
-                    {fmtMxn(p.ejercido)}
-                    {p.presupuestoAnual > 0 && ` de ${fmtMxn(p.presupuestoAnual)}`} · <PctPresupuesto pct={p.pct} />
-                  </span>
-                </div>
-                <BarraPresupuesto pct={p.pct} />
-              </li>
-            ))}
-          </ul>
-        ),
-    };
-  },
+      )}
+    </Panel>
+  );
+}
 
-  mesVsMes: (d) => {
-    const m = d.mesVsMes;
-    if (!m) return { resumen: "Sin un mes completo anterior para comparar.", contenido: <Vacio>Sin un mes completo anterior para comparar.</Vacio> };
-    const cambios = m.filas.map(cambioMes);
-    return {
-      resumen: `${m.mesActual.etiqueta} contra ${m.mesAnterior.etiqueta}: ${cambios.filter((c) => c?.mejora === true).length} mejoran · ${cambios.filter((c) => c?.mejora === false).length} empeoran`,
-      contenido: (
-        <Tabla etiqueta="Mes contra mes" encabezados={["Indicador", num(m.mesActual.etiqueta), num(m.mesAnterior.etiqueta), num("Cambio")]}>
-          {m.filas.map((f, i) => {
-            const c = cambios[i];
-            return (
-              <tr key={f.indicador}>
-                <td>{f.indicador}</td>
-                <td className={NUM}>{fmtValorMes(f.actual, f.formato)}</td>
-                <td className={NUM}>{fmtValorMes(f.anterior, f.formato)}</td>
-                {/* Verde si mejora; si empeora, gris (nunca rojo). La flecha solo dice si subió o bajó. */}
-                <td className={NUM} style={{ fontWeight: 600, color: c?.mejora ? "var(--rep-ok)" : "var(--sidebar-text)" }}>
-                  {c ? (
-                    <>
-                      <span aria-hidden>{c.diferencia > 0 ? "▲ " : c.diferencia < 0 ? "▼ " : ""}</span>
-                      {fmtCambioMes(c.diferencia, f.formato)}
-                      <span className="sr-only">{c.mejora === null ? " (sin cambio)" : c.mejora ? " (mejora)" : " (empeora)"}</span>
-                    </>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </Tabla>
-      ),
-    };
-  },
+function TablaNoDisponibles({ items, conProyecto }: { items: IndisponibilidadUnidad[]; conProyecto: boolean }) {
+  const [motivo, setMotivo] = useState("todos");
+  const [q, setQ] = useState("");
+  const conteo = new Map<IndisponibilidadUnidad["motivo"], number>();
+  for (const u of items) conteo.set(u.motivo, (conteo.get(u.motivo) ?? 0) + 1);
+  const filtrados = items
+    .filter((u) => (motivo === "todos" || u.motivo === motivo) && coincide(q, [u.numeroEconomico, u.vehiculo, u.proyecto, u.motivoDetalle]))
+    .sort((a, b) => etiquetaMotivo(a.motivo).localeCompare(etiquetaMotivo(b.motivo)) || a.numeroEconomico.localeCompare(b.numeroEconomico, "es", { numeric: true }));
+  const p = usePagina(filtrados, 10);
+  return (
+    <div className="rl-tabla-blk">
+      {(conteo.size > 1 || items.length > 8) && (
+        <div className="rl-filtros">
+          {conteo.size > 1 && (
+            <Segmentos
+              etiqueta="Motivo"
+              valor={motivo}
+              onChange={(v) => {
+                setMotivo(v);
+                p.setPagina(0);
+              }}
+              opciones={[{ id: "todos", etiqueta: `Todas (${fmtNum(items.length)})` }, ...[...conteo].sort((a, b) => b[1] - a[1]).map(([m, n]) => ({ id: m as string, etiqueta: `${etiquetaMotivo(m)} (${fmtNum(n)})` }))]}
+            />
+          )}
+          {items.length > 8 && (
+            <Buscar
+              etiqueta="Buscar unidad"
+              valor={q}
+              onChange={(v) => {
+                setQ(v);
+                p.setPagina(0);
+              }}
+            />
+          )}
+        </div>
+      )}
+      <Tabla etiqueta="Unidades no disponibles" minWidth={conProyecto ? 900 : 780} encabezados={["Unidad", "Tipo", ...(conProyecto ? ["Proyecto"] : []), "Motivo", "Descripción", "Ingreso", "Salida est.", num("Gasto")]}>
+        {p.visibles.map((u) => (
+          <tr key={u.numeroEconomico}>
+            <td>
+              <Unidad eco={u.numeroEconomico} vehiculo={u.vehiculo} />
+            </td>
+            <td>{u.tipoVehiculo ? TIPO_VEHICULO_LABEL[u.tipoVehiculo] : "—"}</td>
+            {conProyecto && <td>{u.proyecto ?? "—"}</td>}
+            <td>
+              <Pill tono="neutro">{etiquetaMotivo(u.motivo)}</Pill>
+            </td>
+            <td>{u.motivoDetalle ?? "—"}</td>
+            <td className="rl-nowrap">{u.fechaIngresoTaller ? fmtFecha(u.fechaIngresoTaller) : "—"}</td>
+            <td className="rl-nowrap">{u.fechaEstimadaSalida ? fmtFecha(u.fechaEstimadaSalida) : "—"}</td>
+            <td className="num">{u.costoMantenimiento !== null ? fmtMxn(u.costoMantenimiento) : "—"}</td>
+          </tr>
+        ))}
+      </Tabla>
+      {filtrados.length === 0 && <Vacio>Sin unidades con ese filtro.</Vacio>}
+      <Paginacion p={p} />
+    </div>
+  );
+}
 
-  flotaPorProyecto: (d) => {
-    const tipos = (["CAMIONETA", "GRUA", "AUTO", "MOTO", "OTRO"] as const).filter((t) => d.flotaPorProyecto.some((p) => (p.porTipo[t] ?? 0) > 0));
-    const total = d.flotaPorProyecto.reduce((a, p) => a + p.total, 0);
-    return {
-      resumen: `${plural(total, "unidad activa", "unidades activas")} en ${plural(d.flotaPorProyecto.length, "proyecto", "proyectos")}`,
-      contenido:
-        d.flotaPorProyecto.length === 0 ? (
-          <Vacio>Sin unidades activas.</Vacio>
-        ) : (
-          <Tabla etiqueta="Flota por proyecto" encabezados={["Proyecto", ...tipos.map((t) => num(TIPO_VEHICULO_LABEL[t])), num("Total")]}>
-            {d.flotaPorProyecto.map((p) => (
-              <tr key={p.proyecto}>
-                <td>{p.proyecto}</td>
-                {tipos.map((t) => (
-                  <td key={t} className={NUM}>
-                    {fmtNum(p.porTipo[t] ?? 0)}
-                  </td>
-                ))}
-                <td className={NUM} style={fila}>
-                  {fmtNum(p.total)}
+function PanelNoDisponibles({ d, conProyecto }: PP) {
+  const n = d.indisponibilidadDetalle.length;
+  return (
+    <Panel ancho={n > 0} titulo="Unidades no disponibles" sub={`Al corte del ${fmtFecha(d.hasta)}, con su motivo y, si están en taller, su ingreso, salida estimada y gasto.`}>
+      {n === 0 ? <Vacio>Todas las unidades activas estaban disponibles al corte.</Vacio> : <TablaNoDisponibles items={d.indisponibilidadDetalle} conProyecto={conProyecto} />}
+    </Panel>
+  );
+}
+
+function PanelSiniestros({ d, conProyecto }: PP) {
+  const lista = d.siniestrosDetalle;
+  const conCosto = lista.filter((s) => s.costo !== null);
+  const p = usePagina(lista, 10);
+  return (
+    <Panel ancho={lista.length > 0} titulo="Siniestros">
+      <div className="rl-mini">
+        <div>
+          <span className="rl-kpi-l">En el periodo</span>
+          <span className="rl-mini-v">{fmtNum(d.siniestrosPeriodo)}</span>
+        </div>
+        <div>
+          <span className="rl-kpi-l">Acumulado del año</span>
+          <span className="rl-mini-v">{fmtNum(d.siniestrosAcumuladoAnio)}</span>
+        </div>
+        {conCosto.length > 0 && (
+          <div>
+            <span className="rl-kpi-l">Costo o estimado</span>
+            <span className="rl-mini-v">{mxnCorto(conCosto.reduce((a, s) => a + (s.costo ?? 0), 0))}</span>
+          </div>
+        )}
+      </div>
+      {lista.length === 0 ? (
+        <Vacio>Sin siniestros en el periodo.</Vacio>
+      ) : (
+        <div className="rl-tabla-blk">
+          <Tabla etiqueta="Siniestros del periodo" minWidth={900} encabezados={["Folio", "Fecha", "Unidad", ...(conProyecto ? ["Proyecto"] : []), "Tipo", "Estatus", num("Costo / est."), "Descripción"]}>
+            {p.visibles.map((s) => (
+              <tr key={s.id}>
+                <td className="rl-nowrap">
+                  <b>{s.folio}</b>
                 </td>
+                <td className="rl-nowrap">{fmtFecha(s.fecha)}</td>
+                <td>
+                  <Unidad eco={s.numeroEconomico} vehiculo={s.vehiculo} />
+                </td>
+                {conProyecto && <td>{s.proyecto ?? "—"}</td>}
+                <td>
+                  <Pill tono="neutro">{TIPO_SINIESTRO_LABEL[s.tipo] ?? s.tipo}</Pill>
+                </td>
+                <td>
+                  <Pill tono={TONO_SINIESTRO[s.estatus] ?? "neutro"}>{ESTATUS_SINIESTRO_LABEL[s.estatus] ?? s.estatus}</Pill>
+                </td>
+                <td className="num">{s.costo !== null ? fmtMxn(s.costo) : "—"}</td>
+                <td>{s.descripcion}</td>
               </tr>
             ))}
           </Tabla>
-        ),
-    };
-  },
-
-  proximosServicios: (d) => ({
-    resumen: d.proximosServicios.length === 0 ? "Sin servicios programados en los próximos 7 días" : `${plural(d.proximosServicios.length, "servicio", "servicios")} en los próximos 7 días`,
-    contenido:
-      d.proximosServicios.length === 0 ? (
-        <Vacio>Sin mantenimiento programado en los próximos 7 días.</Vacio>
-      ) : (
-        <Tabla etiqueta="Próximos servicios" encabezados={["Unidad", "Proyecto", "Servicio", "Fecha"]}>
-          {d.proximosServicios.map((s, i) => (
-            <tr key={`${s.numeroEconomico}-${i}`}>
-              <td>
-                <strong>{s.numeroEconomico}</strong>
-              </td>
-              <td>{s.proyecto ?? "—"}</td>
-              <td>{etiquetaPartida(s.categoria)}</td>
-              <td className="whitespace-nowrap">{fmtFecha(s.fecha)}</td>
-            </tr>
-          ))}
-        </Tabla>
-      ),
-  }),
-
-  unidadesNoDisponibles: (d) => ({
-    resumen: d.indisponibilidadDetalle.length === 0 ? "Todas las unidades activas estaban disponibles al corte" : `${plural(d.indisponibilidadDetalle.length, "unidad no disponible", "unidades no disponibles")} al corte`,
-    contenido:
-      d.indisponibilidadDetalle.length === 0 ? (
-        <Vacio>Todas las unidades activas estaban disponibles al corte.</Vacio>
-      ) : (
-        <Tabla etiqueta="Unidades no disponibles" minWidth={900} encabezados={["Unidad", "Tipo", "Proyecto", "Motivo", "Descripción", "Ingreso", "Salida est.", num("Gasto")]}>
-          {[...d.indisponibilidadDetalle]
-            .sort((a, b) => etiquetaMotivo(a.motivo).localeCompare(etiquetaMotivo(b.motivo)) || a.numeroEconomico.localeCompare(b.numeroEconomico, "es", { numeric: true }))
-            .map((u) => (
-              <tr key={u.numeroEconomico}>
-                <td>
-                  <strong>{u.numeroEconomico}</strong>
-                  {u.vehiculo && <span style={textoSuave}> · {u.vehiculo}</span>}
-                </td>
-                <td>{u.tipoVehiculo ? TIPO_VEHICULO_LABEL[u.tipoVehiculo] : "—"}</td>
-                <td>{u.proyecto ?? "—"}</td>
-                <td>{etiquetaMotivo(u.motivo)}</td>
-                <td>{u.motivoDetalle ?? "—"}</td>
-                <td className="whitespace-nowrap">{u.fechaIngresoTaller ? fmtFecha(u.fechaIngresoTaller) : "—"}</td>
-                <td className="whitespace-nowrap">{u.fechaEstimadaSalida ? fmtFecha(u.fechaEstimadaSalida) : "—"}</td>
-                <td className={NUM}>{u.costoMantenimiento !== null ? fmtMxn(u.costoMantenimiento) : "—"}</td>
-              </tr>
-            ))}
-        </Tabla>
-      ),
-  }),
-
-  siniestros: (d) => ({
-    resumen: `${plural(d.siniestrosPeriodo, "siniestro", "siniestros")} en el periodo · ${fmtNum(d.siniestrosAcumuladoAnio)} en el año`,
-    contenido:
-      d.siniestrosDetalle.length === 0 ? (
-        <Vacio>Sin siniestros en el periodo ({fmtNum(d.siniestrosAcumuladoAnio)} acumulados en el año).</Vacio>
-      ) : (
-        <Tabla etiqueta="Siniestros del periodo" minWidth={900} encabezados={["Folio", "Fecha", "Unidad", "Proyecto", "Tipo", "Estatus", num("Costo / est."), "Descripción"]}>
-          {d.siniestrosDetalle.map((s) => (
-            <tr key={s.id}>
-              <td className="whitespace-nowrap">
-                <strong>{s.folio}</strong>
-              </td>
-              <td className="whitespace-nowrap">{fmtFecha(s.fecha)}</td>
-              <td>
-                {s.numeroEconomico}
-                {s.vehiculo && <span style={textoSuave}> · {s.vehiculo}</span>}
-              </td>
-              <td>{s.proyecto ?? "—"}</td>
-              <td>{TIPO_SINIESTRO_LABEL[s.tipo] ?? s.tipo}</td>
-              <td>{ESTATUS_SINIESTRO_LABEL[s.estatus] ?? s.estatus}</td>
-              <td className={NUM}>{s.costo !== null ? fmtMxn(s.costo) : "—"}</td>
-              <td>{s.descripcion}</td>
-            </tr>
-          ))}
-        </Tabla>
-      ),
-  }),
-
-  ocSinPagar: (d) => {
-    const o = d.ocSinPagar;
-    return {
-      resumen: o.total === 0 ? "Sin OC pendientes de pago al corte" : `${fmtNum(o.total)} OC sin pagar · ${fmtMxnCompacto(o.monto)}${o.scSinOdc > 0 ? ` · ${fmtNum(o.scSinOdc)} SC sin ODC` : ""}`,
-      contenido:
-        o.total === 0 ? (
-          <Vacio>Sin órdenes de compra pendientes de pago al corte.</Vacio>
-        ) : (
-          <>
-            <Tabla etiqueta="OC sin pagar por estatus" minWidth={360} encabezados={["Estatus", num("Cantidad"), num("Monto")]}>
-              {o.porEstatus.map((g) => (
-                <tr key={g.estatus}>
-                  <td>{ESTATUS_GASTO_LABEL[g.estatus] ?? g.estatus}</td>
-                  <td className={NUM}>{fmtNum(g.cantidad)}</td>
-                  <td className={NUM}>{fmtMxn(g.monto)}</td>
-                </tr>
-              ))}
-              <tr style={fila}>
-                <td>Total</td>
-                <td className={NUM}>{fmtNum(o.total)}</td>
-                <td className={NUM}>{fmtMxn(o.monto)}</td>
-              </tr>
-            </Tabla>
-            <p style={textoSuave}>{plural(o.scSinOdc, "solicitud de compra (SC) todavía sin orden de compra (ODC)", "solicitudes de compra (SC) todavía sin orden de compra (ODC)")}.</p>
-            {o.porEstatus.map((g) => {
-              const items = o.items.filter((it) => it.estatus === g.estatus);
-              if (items.length === 0) return null;
-              return (
-                <details key={g.estatus} className="group/oc">
-                  <summary className="flex cursor-pointer list-none items-center gap-2 py-1 [&::-webkit-details-marker]:hidden" style={subtitulo}>
-                    <ChevronRight size={16} aria-hidden className="transition-transform group-open/oc:rotate-90" style={{ color: "var(--sidebar-text)" }} />
-                    {ESTATUS_GASTO_LABEL[g.estatus] ?? g.estatus} · {fmtNum(g.cantidad)} OC · {fmtMxn(g.monto)}
-                  </summary>
-                  {items.length < g.cantidad && <p style={textoSuave}>Se muestran {fmtNum(items.length)} de {fmtNum(g.cantidad)}.</p>}
-                  <Tabla etiqueta={`OC ${ESTATUS_GASTO_LABEL[g.estatus] ?? g.estatus}`} minWidth={820} encabezados={["Fecha", "Proyecto", "Unidad", "Partida", "Proveedor", "SC / ODC", num("Monto")]}>
-                    {items.map((it) => (
-                      <tr key={it.id}>
-                        <td className="whitespace-nowrap">{fmtFecha(it.fecha)}</td>
-                        <td>{it.proyecto ?? "—"}</td>
-                        <td>{it.numeroEconomico ?? "—"}</td>
-                        <td>{etiquetaPartida(it.categoria)}</td>
-                        <td>{it.proveedor ?? "—"}</td>
-                        <td>{[it.sc && `SC: ${it.sc}`, it.odc && `ODC: ${it.odc}`].filter(Boolean).join(" · ") || "—"}</td>
-                        <td className={NUM}>{fmtMxn(it.costo)}</td>
-                      </tr>
-                    ))}
-                  </Tabla>
-                </details>
-              );
-            })}
-          </>
-        ),
-    };
-  },
-
-  apoyosComprasFinanzas: (d) => {
-    const todos = [...d.apoyosCompras, ...d.apoyosFinanzas, ...d.apoyosOtros];
-    return {
-      resumen: todos.length === 0 ? "Sin solicitudes de apoyo" : `${plural(todos.length, "solicitud", "solicitudes")} · ${fmtMxnCompacto(todos.reduce((a, x) => a + x.costo, 0))}`,
-      contenido: (
-        <>
-          <TablaApoyos etiqueta="Apoyos de compras" items={d.apoyosCompras} />
-          <TablaApoyos etiqueta="Apoyos de finanzas" items={d.apoyosFinanzas} />
-          {d.apoyosOtros.length > 0 && <TablaApoyos etiqueta="Otros apoyos" items={d.apoyosOtros} />}
-        </>
-      ),
-    };
-  },
-
-  checklistsPendientes: (d) => {
-    const diario = d.checklistDiario;
-    const semanal = d.checklistSemanal;
-    return {
-      resumen: `Diario ${fmtPct(diario.pct)} · Semanal ${fmtPct(semanal.pct)}`,
-      contenido: (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Dato
-              etiqueta="Checklist diario"
-              valor={fmtPct(diario.pct)}
-              detalle={diario.diasConCambio === 0 ? "Sin cambios de operador en Mi Turno en el periodo." : `${fmtNum(diario.diasConDiario)} de ${plural(diario.diasConCambio, "día", "días")} con cambio de operador en Mi Turno tuvieron diario.`}
-            />
-            <Dato
-              etiqueta="Checklist semanal"
-              valor={fmtPct(semanal.pct)}
-              detalle={`${fmtNum(semanal.conSemanal)} de ${plural(semanal.disponibles, "unidad disponible", "unidades disponibles")} con semanal en el periodo.`}
-            />
-          </div>
-          <TablaUnidades etiqueta="Diarios: días con cambio de operador sin diario" filas={d.checklistsPendientes.diarios} columnaDetalle="Días sin diario" vacio="Todos los días con cambio de operador tuvieron diario." />
-          <TablaUnidades etiqueta="Semanales: disponibles sin semanal" filas={d.checklistsPendientes.semanales} columnaDetalle="Disponibilidad al corte" vacio="Todas las unidades disponibles tienen checklist semanal." />
-        </>
-      ),
-    };
-  },
-
-  checklistsRealizados: (d) => ({
-    resumen: `${plural(d.checklistsRealizados.diarios.length, "unidad", "unidades")} con diario · ${fmtNum(d.checklistsRealizados.semanales.length)} con semanal`,
-    contenido: (
-      <>
-        <TablaUnidades etiqueta="Diarios realizados" filas={d.checklistsRealizados.diarios} columnaDetalle="Checklists" vacio="Ninguna unidad registró checklist diario en el periodo." />
-        <TablaUnidades etiqueta="Semanales realizados" filas={d.checklistsRealizados.semanales} columnaDetalle="Checklists" vacio="Ninguna unidad registró checklist semanal en el periodo." />
-      </>
-    ),
-  }),
-
-  movimientoSinTurno: (d) => ({
-    resumen:
-      d.movimientoSinTurno.length === 0 ? (
-        "Sin alertas: toda la operación del periodo tuvo turno"
-      ) : (
-        <span className="inline-flex items-center gap-1.5">
-          <AlertTriangle size={14} aria-hidden style={{ color: "var(--color-status-revision)" }} />
-          {plural(d.movimientoSinTurno.length, "unidad se movió", "unidades se movieron")} sin nadie en turno
-        </span>
-      ),
-    contenido: (
-      <>
-        {/* Alerta, no falla: estilo de advertencia (ámbar), nunca rojo. */}
-        <p className="flex items-start gap-2 rounded-lg p-3" style={{ ...texto, background: "var(--status-revision-bg)", borderLeft: "3px solid var(--color-status-revision)" }}>
-          <AlertTriangle size={16} aria-hidden className="mt-0.5 shrink-0" style={{ color: "var(--color-status-revision)" }} />
-          Días en que la unidad recorrió 1 km o más según el GPS sin que nadie la tuviera tomada en Mi Turno.
-        </p>
-        <TablaUnidades etiqueta="Unidades con movimiento sin turno" filas={d.movimientoSinTurno} columnaDetalle="Días con movimiento sin turno" vacio="Toda la operación del periodo tuvo turno registrado." />
-      </>
-    ),
-  }),
-
-  gpsSinMovimiento: (d) => {
-    const c = d.cuadre;
-    return {
-      resumen: `${fmtNum(c.gpsSinMovimiento)} sin movimiento · ${fmtNum(c.gpsSinReporte)} sin reporte GPS`,
-      contenido: (
-        <>
-          <Ecuacion
-            partes={[
-              { n: c.gpsMovieron, etiqueta: "se movieron" },
-              { n: c.gpsSinMovimiento, etiqueta: "sin movimiento" },
-              { n: c.gpsSinReporte, etiqueta: "sin reporte" },
-            ]}
-            total={{ n: c.activas, etiqueta: "activas" }}
-          />
-          <TablaUnidades etiqueta="Sin movimiento (menos de 1 km) o sin reporte GPS" filas={d.gpsSinMovimiento} columnaDetalle="Recorrido o último reporte" vacio="Todas las unidades activas se movieron en el periodo." />
-        </>
-      ),
-    };
-  },
-
-  datosAdicionales: (d) => {
-    if (d.camposExtra.length === 0) return null;
-    const periodo = `${fmtFecha(d.desde)} – ${fmtFecha(d.hasta)}`;
-    return {
-      resumen: plural(d.camposExtra.length, "dato elegido", "datos elegidos"),
-      contenido: (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {d.camposExtra.map((c) => (
-            <CampoExtra
-              key={`${c.datasetId}.${c.campoId}`}
-              c={c}
-              titulo={`${c.datasetLabel} · ${c.campoLabel}${c.agrupacionTemporal ? ` (${AGRUPACION_TEMPORAL_LABEL[c.agrupacionTemporal]})` : ""}`}
-              detalle={c.periodoAcotado ? `Periodo: ${periodo}` : "Histórico, sin acotar"}
-              valorKpi={c.valorKpi}
-              filas={c.filas}
-            />
-          ))}
-          {d.camposExtra
-            .filter((c) => c.acumuladoAnio)
-            .map((c) => (
-              <CampoExtra
-                key={`${c.datasetId}.${c.campoId}.anio`}
-                c={c}
-                titulo={`${c.datasetLabel} · ${c.campoLabel} — acumulado anual`}
-                detalle={`Acumulado ${c.acumuladoAnio!.anio}: 1 ene – ${fmtFecha(d.hasta)}`}
-                valorKpi={c.acumuladoAnio!.valorKpi}
-                filas={c.acumuladoAnio!.filas}
-              />
-            ))}
+          <Paginacion p={p} />
         </div>
-      ),
-    };
-  },
+      )}
+    </Panel>
+  );
+}
+
+function TablaOc({ o, conProyecto }: { o: OcSinPagarReporte; conProyecto: boolean }) {
+  const [estatus, setEstatus] = useState("todos");
+  const [q, setQ] = useState("");
+  const filtrados = o.items.filter((it) => (estatus === "todos" || it.estatus === estatus) && coincide(q, [it.numeroEconomico, it.proveedor, it.sc, it.odc, it.proyecto, etiquetaPartida(it.categoria)]));
+  const p = usePagina(filtrados, 10);
+  return (
+    <div className="rl-tabla-blk">
+      <div className="rl-filtros">
+        <Segmentos
+          etiqueta="Estatus"
+          valor={estatus}
+          onChange={(v) => {
+            setEstatus(v);
+            p.setPagina(0);
+          }}
+          opciones={[{ id: "todos", etiqueta: `Todas (${fmtNum(o.total)})` }, ...o.porEstatus.map((g) => ({ id: g.estatus as string, etiqueta: `${etiquetaEstatusGasto(g.estatus)} (${fmtNum(g.cantidad)})` }))]}
+        />
+        <Buscar
+          etiqueta="Buscar por unidad, proveedor, SC u ODC"
+          valor={q}
+          onChange={(v) => {
+            setQ(v);
+            p.setPagina(0);
+          }}
+        />
+      </div>
+      {o.items.length < o.total && (
+        <p className="rl-nota">
+          Se muestran {fmtNum(o.items.length)} de {fmtNum(o.total)} OC.
+        </p>
+      )}
+      <Tabla etiqueta="OC sin pagar" minWidth={conProyecto ? 940 : 840} encabezados={["Fecha", ...(conProyecto ? ["Proyecto"] : []), "Unidad", "Partida", "Proveedor", "SC / ODC", "Estatus", num("Monto")]}>
+        {p.visibles.map((it) => (
+          <tr key={it.id}>
+            <td className="rl-nowrap">{fmtFecha(it.fecha)}</td>
+            {conProyecto && <td>{it.proyecto ?? "—"}</td>}
+            <td>{it.numeroEconomico ? <span className="rl-eco">{it.numeroEconomico}</span> : "—"}</td>
+            <td>{etiquetaPartida(it.categoria)}</td>
+            <td>{it.proveedor ?? "—"}</td>
+            <td className="rl-nowrap">{[it.sc && `SC ${it.sc}`, it.odc && `ODC ${it.odc}`].filter(Boolean).join(" · ") || "—"}</td>
+            <td>
+              <EstatusGasto estatus={it.estatus} />
+            </td>
+            <td className="num">{fmtMxn(it.costo)}</td>
+          </tr>
+        ))}
+      </Tabla>
+      {filtrados.length === 0 && <Vacio>Sin OC con ese filtro.</Vacio>}
+      <Paginacion p={p} />
+    </div>
+  );
+}
+
+function PanelOc({ d, conProyecto }: PP) {
+  const o = d.ocSinPagar;
+  return (
+    <Panel
+      ancho={o.total > 0}
+      titulo="OC sin pagar"
+      sub={`Gastos con SC u ODC que no están pagados ni cancelados (incluye los realizados), de cualquier fecha hasta el corte.${o.scSinOdc > 0 ? " «SC sin ODC»: solicitudes de compra que todavía no tienen orden de compra." : ""}`}
+      accion={o.scSinOdc > 0 ? <Pill tono="alerta">{fmtNum(o.scSinOdc)} SC sin ODC</Pill> : undefined}
+    >
+      {o.total === 0 ? (
+        <Vacio>Sin órdenes de compra pendientes de pago al corte.</Vacio>
+      ) : (
+        <>
+          <div className="rl-oc">
+            <div className="rl-oc-g rl-oc-total">
+              <span className="rl-kpi-l">Total</span>
+              <span className="rl-oc-v">{fmtMxn(o.monto)}</span>
+              <span className="rl-tenue">{fmtNum(o.total)} OC</span>
+            </div>
+            {o.porEstatus.map((g) => (
+              <div key={g.estatus} className="rl-oc-g">
+                <span className="rl-kpi-l">
+                  <span>
+                    <i className="rl-dot" style={{ background: COLOR_ESTATUS_GASTO[g.estatus] ?? "var(--rl-gris)" }} aria-hidden /> {etiquetaEstatusGasto(g.estatus)}
+                  </span>
+                </span>
+                <span className="rl-oc-v">{fmtMxn(g.monto)}</span>
+                <span className="rl-tenue">
+                  {fmtNum(g.cantidad)} OC · {fmtPct(o.monto > 0 ? (g.monto / o.monto) * 100 : 0)}
+                </span>
+              </div>
+            ))}
+          </div>
+          <BarraSegmentada titulo="OC sin pagar por estatus" partes={partesOc(o)} formato={fmtMxn} grosor={10} />
+          <TablaOc o={o} conProyecto={conProyecto} />
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function TablaApoyos({ items, conProyecto }: { items: ApoyoReporteItem[]; conProyecto: boolean }) {
+  const p = usePagina(items, 10);
+  if (items.length === 0) return <Vacio>Sin solicitudes registradas.</Vacio>;
+  return (
+    <div className="rl-tabla-blk">
+      <Tabla etiqueta="Solicitudes de apoyo" minWidth={conProyecto ? 940 : 840} encabezados={["Fecha", "Unidad", ...(conProyecto ? ["Proyecto"] : []), "Concepto", "Proveedor", "Estatus", "ODC / SC", num("Importe")]}>
+        {p.visibles.map((a) => (
+          <tr key={a.id}>
+            <td className="rl-nowrap">{fmtFecha(a.fecha)}</td>
+            <td>{a.numeroEconomico ? <span className="rl-eco">{a.numeroEconomico}</span> : "—"}</td>
+            {conProyecto && <td>{a.proyecto ?? "—"}</td>}
+            <td>{a.descripcion ?? a.servicio ?? etiquetaPartida(a.categoria)}</td>
+            <td>{a.proveedor ?? "—"}</td>
+            <td>
+              <EstatusGasto estatus={a.estatus} />
+            </td>
+            <td className="rl-nowrap">{[a.odc && `ODC ${a.odc}`, a.sc && `SC ${a.sc}`].filter(Boolean).join(" · ") || "—"}</td>
+            <td className="num">{fmtMxn(a.costo)}</td>
+          </tr>
+        ))}
+      </Tabla>
+      <Paginacion p={p} />
+    </div>
+  );
+}
+
+function PanelApoyos({ d, conProyecto }: PP) {
+  const grupos = [
+    { id: "compras", etiqueta: "Compras", items: d.apoyosCompras, monto: d.totalApoyosCompras },
+    { id: "finanzas", etiqueta: "Finanzas", items: d.apoyosFinanzas, monto: d.totalApoyosFinanzas },
+    ...(d.apoyosOtros.length > 0 ? [{ id: "otros", etiqueta: "Sin departamento", items: d.apoyosOtros, monto: d.apoyosOtros.reduce((a, x) => a + x.costo, 0) }] : []),
+  ];
+  // Abre en el primer departamento con solicitudes, no en uno vacío.
+  const [sel, setSel] = useState((grupos.find((g) => g.items.length > 0) ?? grupos[0]).id);
+  const actual = grupos.find((g) => g.id === sel) ?? grupos[0];
+  const n = grupos.reduce((a, g) => a + g.items.length, 0);
+  return (
+    <Panel ancho={n > 0} titulo="Apoyos de compras y finanzas" sub={n === 0 ? "Sin solicitudes de apoyo." : `${plural(n, "solicitud", "solicitudes")} · ${fmtMxn(grupos.reduce((a, g) => a + g.monto, 0))}`}>
+      <div className="rl-oc" role="group" aria-label="Departamento">
+        {grupos.map((g) => (
+          <button key={g.id} type="button" className="rl-oc-g rl-oc-sel" aria-pressed={g.id === actual.id} onClick={() => setSel(g.id)}>
+            <span className="rl-kpi-l">{g.etiqueta}</span>
+            <span className="rl-oc-v">{fmtMxn(g.monto)}</span>
+            <span className="rl-tenue">{plural(g.items.length, "solicitud", "solicitudes")}</span>
+          </button>
+        ))}
+      </div>
+      <TablaApoyos key={actual.id} items={actual.items} conProyecto={conProyecto} />
+    </Panel>
+  );
+}
+
+function PanelChecklists({ d, conProyecto }: PP) {
+  const di = d.checklistDiario;
+  const se = d.checklistSemanal;
+  const { diarios, semanales } = d.checklistsPendientes;
+  const [vista, setVista] = useState<"diarios" | "semanales">(diarios.length === 0 && semanales.length > 0 ? "semanales" : "diarios");
+  return (
+    <Panel ancho titulo="Checklists pendientes" sub="Diario: solo los días en que la unidad cambió de operador en Mi Turno. Semanal: sobre las unidades disponibles al corte.">
+      <div className="rl-dos">
+        <div className="rl-medida">
+          <span className="rl-kpi-l">Checklist diario</span>
+          <span className="rl-mini-v">{fmtPct(di.pct)}</span>
+          <Medidor pct={di.pct} grosor={10} />
+          <span className="rl-tenue">{di.diasConCambio === 0 ? "Sin cambios de operador en Mi Turno en el periodo." : `${fmtNum(di.diasConDiario)} de ${plural(di.diasConCambio, "día", "días")} con cambio de operador tuvieron diario.`}</span>
+        </div>
+        <div className="rl-medida">
+          <span className="rl-kpi-l">Checklist semanal</span>
+          <span className="rl-mini-v">{fmtPct(se.pct)}</span>
+          <Medidor pct={se.pct} grosor={10} />
+          <span className="rl-tenue">
+            {fmtNum(se.conSemanal)} de {plural(se.disponibles, "unidad disponible", "unidades disponibles")} con semanal en el periodo.
+          </span>
+        </div>
+      </div>
+      <Segmentos
+        etiqueta="Lista de pendientes"
+        valor={vista}
+        onChange={setVista}
+        opciones={[
+          { id: "diarios", etiqueta: `Diarios pendientes (${fmtNum(diarios.length)})` },
+          { id: "semanales", etiqueta: `Semanales pendientes (${fmtNum(semanales.length)})` },
+        ]}
+      />
+      {vista === "diarios" ? (
+        diarios.length === 0 ? (
+          <Vacio>Todos los días con cambio de operador tuvieron diario.</Vacio>
+        ) : (
+          <TablaUnidades key="diarios" filas={diarios} columnaDetalle="Días con cambio de operador sin diario" conProyecto={conProyecto} />
+        )
+      ) : semanales.length === 0 ? (
+        <Vacio>Todas las unidades disponibles tienen checklist semanal.</Vacio>
+      ) : (
+        <TablaUnidades key="semanales" filas={semanales} columnaDetalle="Disponibilidad al corte" conProyecto={conProyecto} />
+      )}
+    </Panel>
+  );
+}
+
+function PanelRealizados({ d, conProyecto }: PP) {
+  const { abrir } = useTablero();
+  const r = d.checklistsRealizados;
+  const fila = (clave: string, texto: string, tituloLista: string, filas: UnidadReporteItem[]) => (
+    <li key={clave}>
+      <span>
+        <b>{fmtNum(filas.length)}</b> {texto}
+      </span>
+      {filas.length > 0 ? (
+        <button type="button" className="rl-link" onClick={() => abrir(`${tituloLista} (${fmtNum(filas.length)})`, <TablaUnidades filas={filas} columnaDetalle="Checklists" conProyecto={conProyecto} porPagina={15} />)}>
+          Ver lista
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      ) : (
+        <span className="rl-tenue">Ninguna en el periodo</span>
+      )}
+    </li>
+  );
+  return (
+    <Panel titulo="Checklists realizados" sub={`${plural(d.totalChecklists, "checklist", "checklists")} en el periodo · ${fmtNum(d.checklistsPromedioDiario)} por día en promedio`}>
+      <ul className="rl-conteos">
+        {fila("diarios", "unidades con checklist diario", "Diarios realizados", r.diarios)}
+        {fila("semanales", "unidades con checklist semanal", "Semanales realizados", r.semanales)}
+      </ul>
+    </Panel>
+  );
+}
+
+function PanelSinTurno({ d, conProyecto }: PP) {
+  const n = d.movimientoSinTurno.length;
+  return (
+    <Panel
+      titulo="Movimiento sin turno"
+      sub="Días en que la unidad recorrió 1 km o más según el GPS sin que nadie la tuviera tomada en Mi Turno."
+      accion={
+        n > 0 ? (
+          <Pill tono="alerta">
+            <AlertTriangle size={11} aria-hidden />
+            {plural(n, "unidad", "unidades")}
+          </Pill>
+        ) : (
+          <Pill tono="ok">
+            <CheckCircle2 size={11} aria-hidden />
+            Sin alertas
+          </Pill>
+        )
+      }
+    >
+      <VistaPrevia filas={d.movimientoSinTurno} titulo="Movimiento sin turno" columnaDetalle="Días con movimiento sin turno" vacio="Toda la operación del periodo tuvo turno registrado." conProyecto={conProyecto} />
+    </Panel>
+  );
+}
+
+function PanelGps({ d, conProyecto }: PP) {
+  const c = d.cuadre;
+  const partes = partesGps(c);
+  return (
+    <Panel ancho titulo="GPS del periodo" sub={`De las ${fmtNum(c.activas)} unidades activas`}>
+      <div className="rl-dos" style={{ columnGap: 32 }}>
+        <div className="rl-pila">
+          <BarraSegmentada titulo="GPS de las unidades activas" partes={partes} formato={fmtNum} grosor={12} />
+          <LeyendaPartes partes={partes} formato={fmtNum} />
+        </div>
+        <div className="rl-pila">
+          <h3 className="rl-h3">Sin movimiento (menos de 1 km) o sin reporte GPS</h3>
+          <VistaPrevia filas={d.gpsSinMovimiento} titulo="Sin movimiento o sin reporte GPS" columnaDetalle="Recorrido o último reporte" vacio="Todas las unidades activas se movieron en el periodo." conProyecto={conProyecto} />
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function CampoExtra({ c, titulo, detalle, valorKpi, filas }: { c: CampoExtraResultado; titulo: string; detalle: string; valorKpi?: number; filas?: { label: string; valor: number }[] }) {
+  if (c.tipoVisualizacion === "kpi") {
+    const color = colorParaValor(valorKpi ?? 0, c.campoLabel, c.reglasColor);
+    return (
+      <div className="rl-dato">
+        <span className="rl-kpi-l">{titulo}</span>
+        <span className="rl-mini-v" style={color ? { color } : undefined}>
+          {formatearValorBI(valorKpi ?? 0, c.sufijo)}
+        </span>
+        <span className="rl-tenue">{detalle}</span>
+      </div>
+    );
+  }
+  const lista = filas ?? [];
+  const max = Math.max(0, ...lista.map((f) => f.valor));
+  const promedio = promedioDe(lista.map((f) => f.valor));
+  return (
+    <div className="rl-dato">
+      <span className="rl-kpi-l">{titulo}</span>
+      {lista.length === 0 ? (
+        <Vacio>Sin datos.</Vacio>
+      ) : (
+        <div className="rl-hbars">
+          {lista.map((f) => (
+            <div key={f.label} className="rl-hbar">
+              <span className="rl-hbar-n">{f.label}</span>
+              <span className="rl-hbar-t">
+                <span className="rl-hbar-f" style={{ width: `${max > 0 ? Math.max(2, (f.valor / max) * 100) : 0}%`, background: colorParaValor(f.valor, f.label, c.reglasColor, promedio) ?? "var(--s1)" }} />
+              </span>
+              <span className="rl-hbar-v">{formatearValorBI(f.valor, c.sufijo)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <span className="rl-tenue">{detalle}</span>
+    </div>
+  );
+}
+
+function PanelDatos({ d }: PP) {
+  if (d.camposExtra.length === 0) return null;
+  const periodo = `${fmtFecha(d.desde)} – ${fmtFecha(d.hasta)}`;
+  return (
+    <Panel ancho titulo="Datos adicionales" sub="Elegidos por quien configuró el reporte">
+      <div className="rl-datos">
+        {d.camposExtra.map((c) => (
+          <CampoExtra
+            key={`${c.datasetId}.${c.campoId}`}
+            c={c}
+            titulo={`${c.datasetLabel} · ${c.campoLabel}${c.agrupacionTemporal ? ` (${AGRUPACION_TEMPORAL_LABEL[c.agrupacionTemporal]})` : ""}`}
+            detalle={c.periodoAcotado ? `Periodo: ${periodo}` : "Histórico, sin acotar"}
+            valorKpi={c.valorKpi}
+            filas={c.filas}
+          />
+        ))}
+        {d.camposExtra
+          .filter((c) => c.acumuladoAnio)
+          .map((c) => (
+            <CampoExtra
+              key={`${c.datasetId}.${c.campoId}.anio`}
+              c={c}
+              titulo={`${c.datasetLabel} · ${c.campoLabel} — acumulado anual`}
+              detalle={`Acumulado ${c.acumuladoAnio!.anio}: 1 ene – ${fmtFecha(d.hasta)}`}
+              valorKpi={c.acumuladoAnio!.valorKpi}
+              filas={c.acumuladoAnio!.filas}
+            />
+          ))}
+      </div>
+    </Panel>
+  );
+}
+
+/** Un panel por sección (mismo id que el configurador); null = no se pinta. */
+const PANELES: Record<SeccionReporteId, (p: PP) => ReactNode> = {
+  resumenBreve: PanelResumen,
+  tablaProyectos: PanelesProyectos,
+  disponibilidad: PanelDisponibilidad,
+  presupuestoPartidas: PanelPresupuesto,
+  mesVsMes: PanelMesVsMes,
+  flotaPorProyecto: PanelFlota,
+  proximosServicios: PanelProximos,
+  unidadesNoDisponibles: PanelNoDisponibles,
+  siniestros: PanelSiniestros,
+  ocSinPagar: PanelOc,
+  apoyosComprasFinanzas: PanelApoyos,
+  checklistsPendientes: PanelChecklists,
+  checklistsRealizados: PanelRealizados,
+  movimientoSinTurno: PanelSinTurno,
+  gpsSinMovimiento: PanelGps,
+  datosAdicionales: PanelDatos,
 };
 
-export function BloqueReporte({ datos, secciones, anclas }: { datos: EstatusFlota; secciones: SeccionReporteId[]; anclas: Map<string, string> }) {
+export function BloqueReporte({ datos, secciones, tendencia, token, bloquePorProyecto }: { datos: EstatusFlota; secciones: SeccionReporteId[]; tendencia: PuntoTendencia[]; token: string; bloquePorProyecto: Record<string, string> }) {
+  const conProyecto = datos.filasProyecto.length > 1;
+  const i = tendencia.findIndex((p) => p.token === token);
   return (
-    <div className="flex flex-col gap-3">
-      {secciones.map((id) => {
-        const s = SECCIONES[id](datos, anclas);
-        return (
-          s && (
-            <Seccion key={id} id={id} resumen={s.resumen}>
-              {s.contenido}
-            </Seccion>
-          )
-        );
-      })}
-    </div>
+    <>
+      <Kpis d={datos} visibles={new Set(secciones)} previo={i > 0 ? tendencia[i - 1] : null} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} />
+      {tendencia.length >= 2 && <PanelTendencia puntos={tendencia} token={token} />}
+      <div className="rl-grid">
+        {secciones.map((id) => {
+          const Seccion = PANELES[id];
+          return <Seccion key={id} d={datos} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} />;
+        })}
+      </div>
+    </>
   );
 }

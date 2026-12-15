@@ -10,12 +10,14 @@ const MANTENIMIENTO = ["MANTENIMIENTO_PREVENTIVO", "MANTENIMIENTO_CORRECTIVO"];
 
 export type ColumnasGasto = { gasolina: number; casetas: number; mantenimiento: number; otros: number };
 
-/** Gasto por partida en las columnas de la tabla «Por proyecto»; lo que no es gasolina, casetas ni mantenimiento va a «otros», así las columnas suman el total. */
+/** Columna de la tabla «Por proyecto» a la que va una partida; lo que no es gasolina, casetas ni mantenimiento va a «otros». */
+export const grupoGasto = (categoria: string): keyof ColumnasGasto =>
+  categoria === "GASOLINA" ? "gasolina" : categoria === "CASETAS" ? "casetas" : MANTENIMIENTO.includes(categoria) ? "mantenimiento" : "otros";
+
+/** Gasto por partida en las columnas de la tabla «Por proyecto», así las columnas suman el total. */
 export function columnasGasto(gastoPorCategoria: { categoria: string; monto: number }[]): ColumnasGasto {
   const c: ColumnasGasto = { gasolina: 0, casetas: 0, mantenimiento: 0, otros: 0 };
-  for (const { categoria, monto } of gastoPorCategoria) {
-    c[categoria === "GASOLINA" ? "gasolina" : categoria === "CASETAS" ? "casetas" : MANTENIMIENTO.includes(categoria) ? "mantenimiento" : "otros"] += monto;
-  }
+  for (const { categoria, monto } of gastoPorCategoria) c[grupoGasto(categoria)] += monto;
   return c;
 }
 
@@ -59,6 +61,15 @@ export const fmtMxn = (v: number) => FMT_MXN.format(v);
 export const fmtMxnCompacto = (v: number) => FMT_MXN_COMPACTO.format(v);
 export const fmtNum = (v: number) => FMT_NUM.format(v);
 export const fmtPct = (v: number | null) => (v === null ? "—" : `${FMT_NUM.format(v)}%`);
+
+/** Tope del eje Y: cuatro pasos iguales de una cifra redonda (1, 1.5, 2, 2.5, 3, 4, 5, 6 u 8 × 10ⁿ) que cubren el máximo. */
+export function topeEje(max: number): number {
+  if (!(max > 0)) return 1;
+  const crudo = max / 4;
+  const p = 10 ** Math.floor(Math.log10(crudo));
+  const paso = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * p >= crudo * (1 - 1e-9)) ?? 10) * p;
+  return paso * 4;
+}
 
 export function fmtValorMes(v: number | null, formato: FilaMes["formato"]): string {
   if (v === null) return "—";

@@ -1,7 +1,7 @@
 // Autoverificación de las reglas de presentación del reporte. Uso: npx tsx src/components/reportes/en-linea/reglas-reporte.check.ts
 import assert from "node:assert/strict";
 import type { FilaProyectoReporte } from "@/lib/reportes/estatus-flota";
-import { columnasGasto, totalFilasProyecto, estadoPresupuesto, cambioMes, fmtCambioMes, fmtPct, fmtMxn, fmtMxnCompacto, fmtValorMes } from "./reglas-reporte";
+import { columnasGasto, totalFilasProyecto, estadoPresupuesto, cambioMes, fmtCambioMes, fmtPct, fmtMxn, fmtMxnCompacto, fmtValorMes, topeEje } from "./reglas-reporte";
 
 // Las columnas suman el total: mantenimiento junta preventivo + correctivo y el resto va a «otros».
 assert.deepEqual(
@@ -52,5 +52,11 @@ assert.equal(fmtMxn(1234567.89), "$1,234,568");
 assert.equal(fmtMxnCompacto(1234567), "$1.2\u00a0M"); // espacio duro: no se parte en dos renglones
 assert.equal(fmtValorMes(null, "mxn"), "—");
 assert.equal(fmtValorMes(4, "num"), "4");
+
+
+// Eje de la tendencia: el tope cubre el máximo con 4 pasos redondos; un SLA nunca pasa de 100.
+for (const [max, tope] of [[81.4, 100], [100, 100], [38, 40], [45, 60], [8994, 10000], [7800, 8000], [1000, 1000], [0.3, 0.32], [0, 1], [Number.NaN, 1]] as const) {
+  assert.equal(topeEje(max), tope, `topeEje(${max})`);
+}
 
 console.log("reglas-reporte.check OK");

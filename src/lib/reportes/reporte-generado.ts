@@ -33,6 +33,59 @@ export type ReporteEnLinea = {
   historial: { token: string; desde: Date; hasta: Date; recalculado: boolean }[];
 };
 
+/** Cifras de un bloque (General o un proyecto) en una foto: la tendencia y el «vs reporte anterior» de la página. null = la foto no trae ese dato. */
+export type PuntoTendencia = {
+  token: string;
+  desde: Date;
+  hasta: Date;
+  sla: number | null;
+  gasto: number | null;
+  ocMonto: number | null;
+  diarioPct: number | null;
+  semanalPct: number | null;
+  disponibles: number | null;
+};
+
+/** Clave "general" o el nombre del proyecto (proyectoLabel); cada lista va de la foto más vieja a la actual. */
+export type TendenciaReporte = Record<string, PuntoTendencia[]>;
+
+/** Filas planas (una por foto y bloque, ya en orden cronológico) → una lista por bloque. */
+export function agruparTendencia(filas: (PuntoTendencia & { clave: string })[]): TendenciaReporte {
+  const porBloque: TendenciaReporte = {};
+  for (const { clave, ...punto } of filas) (porBloque[clave] ??= []).push(punto);
+  return porBloque;
+}
+
+/**
+ * Tendencia de la página: las últimas 12 fotos del mismo programado hasta esta
+ * (incluida), sin traer `datos` completo — solo las cifras de cada bloque.
+ * Aparte de obtenerReportePorToken para que el agente no la pague en cada pregunta.
+ */
+export async function obtenerTendenciaReporte(reporte: Pick<ReporteEnLinea, "reporteProgramadoId" | "hasta">): Promise<TendenciaReporte> {
+  if (!reporte.reporteProgramadoId) return {};
+  const filas = await prisma.$queryRaw<(PuntoTendencia & { clave: string })[]>`
+    SELECT r."token", r."desde", r."hasta", x.clave,
+           (x.b->>'slaPromedio')::float8 AS sla,
+           (x.b->>'gastoTotal')::float8 AS gasto,
+           (x.b->'ocSinPagar'->>'monto')::float8 AS "ocMonto",
+           (x.b->'checklistDiario'->>'pct')::float8 AS "diarioPct",
+           (x.b->'checklistSemanal'->>'pct')::float8 AS "semanalPct",
+           (x.b->>'unidadesDisponibles')::float8 AS disponibles
+    FROM (
+      SELECT "token", "desde", "hasta", "datos" FROM "ReporteGenerado"
+      WHERE "reporteProgramadoId" = ${reporte.reporteProgramadoId} AND "hasta" <= ${reporte.hasta.toISOString()}::timestamp
+      ORDER BY "hasta" DESC LIMIT 12
+    ) r
+    CROSS JOIN LATERAL (
+      SELECT 'general' AS clave, r."datos"->'general' AS b
+      UNION ALL
+      SELECT e->>'proyectoLabel', e
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r."datos"->'porProyecto') = 'array' THEN r."datos"->'porProyecto' ELSE '[]'::jsonb END) e
+    ) x
+    ORDER BY r."hasta", x.clave`;
+  return agruparTendencia(filas);
+}
+
 const TOKEN_VALIDO = /^[A-Za-z0-9_-]{32}$/;
 
 /** 24 bytes aleatorios en base64url = 32 caracteres, no adivinable. */
