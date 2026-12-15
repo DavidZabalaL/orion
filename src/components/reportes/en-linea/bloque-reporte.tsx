@@ -290,6 +290,65 @@ function LeyendaCompacta({ partes }: { partes: Parte[] }) {
 
 // ── KPIs ─────────────────────────────────────────────────────────────────────
 
+type FilaMetrica = { proyecto: string; valor: string; barra: ReactNode; orden: number };
+
+/** Una cifra por proyecto, de mayor a menor `orden`; el proyecto con pestaña propia lleva a ella. */
+function PorProyectoMetrica({ filas, nota, bloquePorProyecto }: { filas: FilaMetrica[]; nota: string; bloquePorProyecto: Record<string, string> }) {
+  return (
+    <Panel titulo="Por proyecto" sub={nota}>
+      <div className="rl-hbars">
+        {[...filas]
+          .sort((a, b) => b.orden - a.orden)
+          .map((f) => {
+            const id = bloquePorProyecto[f.proyecto];
+            const cuerpo = (
+              <>
+                <span className="rl-hbar-n">{f.proyecto}</span>
+                <span>{f.barra}</span>
+                <span className="rl-hbar-v">{f.valor}</span>
+              </>
+            );
+            return id ? (
+              <button key={f.proyecto} type="button" className="rl-hbar" onClick={() => irABloque(id)} aria-label={`${f.proyecto}: ${f.valor}. Abrir su pestaña`}>
+                {cuerpo}
+              </button>
+            ) : (
+              <div key={f.proyecto} className="rl-hbar">
+                {cuerpo}
+              </div>
+            );
+          })}
+      </div>
+    </Panel>
+  );
+}
+
+/** Contenido de la ventana de una tarjeta: una pestaña por vista, sin desplazarse entre secciones. */
+function DetalleKpi({ pestanas }: { pestanas: { id: string; etiqueta: string; contenido: ReactNode }[] }) {
+  const [sel, setSel] = useState(pestanas[0]?.id ?? "");
+  const actual = pestanas.find((p) => p.id === sel) ?? pestanas[0];
+  if (!actual) return <Vacio>Sin detalle en este reporte.</Vacio>;
+  return (
+    <div className="rl-pila">
+      {pestanas.length > 1 && <Segmentos etiqueta="Vista del detalle" opciones={pestanas.map(({ id, etiqueta }) => ({ id, etiqueta }))} valor={actual.id} onChange={setSel} />}
+      <div key={actual.id}>{actual.contenido}</div>
+    </div>
+  );
+}
+
+/** Agrupa una lista por proyecto: cantidad y suma de `monto`. */
+function contarPorProyecto<T extends { proyecto: string | null }>(items: T[], monto: (x: T) => number = () => 0) {
+  const m = new Map<string, { n: number; monto: number }>();
+  for (const x of items) {
+    const k = x.proyecto ?? "Sin proyecto";
+    const v = m.get(k) ?? { n: 0, monto: 0 };
+    v.n += 1;
+    v.monto += monto(x);
+    m.set(k, v);
+  }
+  return [...m.entries()].map(([proyecto, v]) => ({ proyecto, ...v }));
+}
+
 function Kpi({ etiqueta, valor, accion, children }: { etiqueta: string; valor: string; accion?: { texto: string; alAbrir: () => void }; children: ReactNode }) {
   const cuerpo = (
     <>
@@ -313,26 +372,37 @@ function Kpi({ etiqueta, valor, accion, children }: { etiqueta: string; valor: s
 
 function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: EstatusFlota; visibles: Set<SeccionReporteId>; previo: PuntoTendencia | null; conProyecto: boolean; bloquePorProyecto: Record<string, string> }) {
   const { abrir } = useTablero();
-  // Cada tarjeta abre sus paneles completos (por proyecto, partida, estatus…); solo los de secciones visibles.
-  const ver = (titulo: string, paneles: [SeccionReporteId, (p: PP) => ReactNode][]) => ({
+  // Cada tarjeta abre una ventana con pestañas: primero su cifra por proyecto, luego sus paneles completos
+  // (partida, estatus, motivo…), solo los de secciones visibles.
+  const ver = (titulo: string, porProyecto: { filas: FilaMetrica[]; nota: string } | null, paneles: [SeccionReporteId, string, (p: PP) => ReactNode][]) => ({
     texto: `Ver detalle: ${titulo}`,
     alAbrir: () =>
       abrir(
         titulo,
-        <div className="rl-pila">
-          {paneles
-            .filter(([id]) => visibles.has(id))
-            .map(([id, P], i) => (
-              <P key={`${id}-${i}`} d={d} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} />
-            ))}
-        </div>,
+        <DetalleKpi
+          pestanas={[
+            ...(conProyecto && porProyecto && porProyecto.filas.length > 0 ? [{ id: "proyecto", etiqueta: "Por proyecto", contenido: <PorProyectoMetrica {...porProyecto} bloquePorProyecto={bloquePorProyecto} /> }] : []),
+            ...paneles.filter(([id]) => visibles.has(id)).map(([id, etiqueta, P], i) => ({ id: `${id}-${i}`, etiqueta, contenido: <P d={d} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} /> })),
+          ]}
+        />,
       ),
   });
+  const fp = d.filasProyecto;
+  const maxGasto = Math.max(1, ...fp.map((f) => f.gastoTotal));
+  const unidadesDe = new Map(fp.map((f) => [f.proyecto, f.totalUnidades]));
+  const pctDe = (n: number, total: number) => (total > 0 ? (n / total) * 100 : null);
   const c = d.cuadre;
   const contra = previo ? rangoCorto(previo) : undefined;
   const ant = (k: "sla" | "gasto" | "ocMonto" | "diarioPct" | "semanalPct" | "disponibles") => (previo ? previo[k] : undefined);
   const pctAnual = d.presupuestoAnual > 0 ? (d.gastoAcumuladoAnio / d.presupuestoAnual) * 100 : null;
   const tarjetas: ReactNode[] = [];
+  const verChecklists = (() => {
+    const pend = new Map<string, { di: number; se: number }>();
+    for (const [lista, k] of [[d.checklistsPendientes.diarios, "di"], [d.checklistsPendientes.semanales, "se"]] as const)
+      for (const x of contarPorProyecto(lista)) pend.set(x.proyecto, { di: 0, se: 0, ...pend.get(x.proyecto), [k]: x.n });
+    const filas = [...pend.entries()].map(([proyecto, v]) => ({ proyecto, valor: `${fmtNum(v.di)} diarios · ${fmtNum(v.se)} semanales`, barra: <Medidor pct={pctDe(v.di + v.se, unidadesDe.get(proyecto) ?? 0)} tono="gris" />, orden: v.di + v.se }));
+    return ver("Checklists", { nota: "Checklists pendientes por proyecto; la barra es la proporción de sus unidades con algún pendiente.", filas }, [["checklistsPendientes", "Pendientes", PanelChecklists], ["checklistsRealizados", "Realizados", PanelRealizados]]);
+  })();
 
   if (visibles.has("disponibilidad")) {
     tarjetas.push(
@@ -340,13 +410,21 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: Esta
         key="disponibles"
         etiqueta="Unidades disponibles"
         valor={`${fmtNum(c.disponiblesAlCorte)} / ${fmtNum(c.activas)}`}
-        accion={ver("Unidades disponibles", [["disponibilidad", PanelDisponibilidad], ["disponibilidad", PanelNoDisponibles], ["disponibilidad", PanelFlota]])}
+        accion={ver(
+          "Unidades disponibles",
+          { nota: "Disponibles al corte entre las unidades activas de cada proyecto; primero los de menor disponibilidad.", filas: fp.map((f) => { const pct = pctDe(f.disponiblesAlCorte, f.totalUnidades); return { proyecto: f.proyecto, valor: `${fmtNum(f.disponiblesAlCorte)} / ${fmtNum(f.totalUnidades)}`, barra: <Medidor pct={pct} />, orden: -(pct ?? 101) }; }) },
+          [["disponibilidad", "Por motivo", PanelDisponibilidad], ["disponibilidad", "No disponibles", PanelNoDisponibles], ["disponibilidad", "Flota", PanelFlota]],
+        )}
       >
         <BarraSegmentada titulo="Unidades al corte" partes={partesUnidades(c)} formato={fmtNum} conPct={false} />
         <span className="rl-kpi-s">{plural(c.noDisponiblesAlCorte, "no disponible", "no disponibles")} al corte</span>
         <Delta actual={c.disponiblesAlCorte} anterior={ant("disponibles")} mejorSiSube formato="num" contra={contra} />
       </Kpi>,
-      <Kpi key="sla" etiqueta="SLA del periodo" valor={fmtPct(d.slaPromedio)} accion={ver("SLA del periodo", [["disponibilidad", PanelPorProyecto], ["disponibilidad", PanelDisponibilidad], ["mesVsMes", PanelMesVsMes]])}>
+      <Kpi key="sla" etiqueta="SLA del periodo" valor={fmtPct(d.slaPromedio)} accion={ver(
+          "SLA del periodo",
+          { nota: "Disponibilidad promedio del periodo por proyecto; primero los de SLA más bajo.", filas: fp.map((f) => ({ proyecto: f.proyecto, valor: fmtPct(f.slaPromedio), barra: <Medidor pct={f.slaPromedio} />, orden: -(f.slaPromedio ?? 101) })) },
+          [["disponibilidad", "Disponibilidad", PanelDisponibilidad], ["mesVsMes", "Mes contra mes", PanelMesVsMes]],
+        )}>
         <Medidor pct={d.slaPromedio} />
         <span className="rl-kpi-s">Disponibilidad promedio del periodo</span>
         <Delta actual={d.slaPromedio} anterior={ant("sla")} mejorSiSube formato="pct" contra={contra} />
@@ -355,7 +433,14 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: Esta
   }
   if (visibles.has("tablaProyectos")) {
     tarjetas.push(
-      <Kpi key="gasto" etiqueta="Gasto del periodo" valor={mxnCorto(d.gastoTotal)} accion={ver("Gasto del periodo", [["tablaProyectos", PanelGastoPeriodo], ["tablaProyectos", PanelPorProyecto], ["mesVsMes", PanelMesVsMes]])}>
+      <Kpi key="gasto" etiqueta="Gasto del periodo" valor={mxnCorto(d.gastoTotal)} accion={ver(
+          "Gasto del periodo",
+          {
+            nota: "Gasto del periodo por proyecto, con su reparto por partida; el largo de la barra compara proyectos.",
+            filas: fp.map((f) => ({ proyecto: f.proyecto, valor: fmtMxn(f.gastoTotal), barra: <span style={{ display: "block", width: `${Math.max(2, (f.gastoTotal / maxGasto) * 100)}%` }}><BarraSegmentada titulo={`Gasto de ${f.proyecto} por partida`} partes={partesGasto(columnasGasto(f.gastoPorCategoria))} formato={fmtMxn} /></span>, orden: f.gastoTotal })),
+          },
+          [["tablaProyectos", "Por partida", PanelGastoPeriodo], ...(conProyecto ? [["tablaProyectos", "Tabla de proyectos", PanelPorProyecto] as [SeccionReporteId, string, (p: PP) => ReactNode]] : []), ["mesVsMes", "Mes contra mes", PanelMesVsMes]],
+        )}>
         <BarraSegmentada titulo="Gasto del periodo por partida" partes={partesGasto(columnasGasto(d.gastoPorCategoria))} formato={fmtMxn} />
         <span className="rl-kpi-s">Mes en curso: {mxnCorto(d.gastoTotalMes)}</span>
         <Delta actual={d.gastoTotal} anterior={ant("gasto")} mejorSiSube={false} formato="mxn" contra={contra} />
@@ -364,7 +449,14 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: Esta
   }
   if (visibles.has("presupuestoPartidas")) {
     tarjetas.push(
-      <Kpi key="presupuesto" etiqueta="Presupuesto anual ejercido" valor={pctAnual === null ? "Sin presupuesto" : fmtPct(pctAnual)} accion={ver("Presupuesto anual vs. ejercido", [["presupuestoPartidas", PanelPresupuesto], ["presupuestoPartidas", PanelPorProyecto]])}>
+      <Kpi key="presupuesto" etiqueta="Presupuesto anual ejercido" valor={pctAnual === null ? "Sin presupuesto" : fmtPct(pctAnual)} accion={ver(
+          "Presupuesto anual vs. ejercido",
+          {
+            nota: "Ejercido del 1 de enero al corte contra el presupuesto anual de cada proyecto. Verde mientras no se pase; rojo solo al excederlo.",
+            filas: fp.map((f) => ({ proyecto: f.proyecto, valor: f.presupuestoAnual > 0 ? `${fmtPct(f.pctPresupuestoAnual)} · ${fmtMxnCompacto(f.gastoAcumuladoAnio)} de ${fmtMxnCompacto(f.presupuestoAnual)}` : `${fmtMxnCompacto(f.gastoAcumuladoAnio)} · sin presupuesto`, barra: <Medidor pct={f.pctPresupuestoAnual} tono={tonoPresupuesto(f.pctPresupuestoAnual)} />, orden: f.pctPresupuestoAnual ?? -1 })),
+          },
+          [["presupuestoPartidas", "Por partida", PanelPresupuesto]],
+        )}>
         <Medidor pct={pctAnual} tono={tonoPresupuesto(pctAnual)} />
         <span className="rl-kpi-s">
           {fmtMxnCompacto(d.gastoAcumuladoAnio)} de {fmtMxnCompacto(d.presupuestoAnual)}
@@ -376,7 +468,15 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: Esta
   if (visibles.has("ocSinPagar")) {
     const o = d.ocSinPagar;
     tarjetas.push(
-      <Kpi key="oc" etiqueta="OC sin pagar" valor={fmtNum(o.total)} accion={ver(`OC sin pagar (${fmtNum(o.total)})`, [["ocSinPagar", PanelOc], ["apoyosComprasFinanzas", PanelApoyos]])}>
+      <Kpi key="oc" etiqueta="OC sin pagar" valor={fmtNum(o.total)} accion={ver(
+          `OC sin pagar (${fmtNum(o.total)})`,
+          (() => {
+            const g = contarPorProyecto(o.items, (x) => x.costo);
+            const max = Math.max(1, ...g.map((x) => x.monto));
+            return { nota: "Monto y número de OC sin pagar por proyecto.", filas: g.map((x) => ({ proyecto: x.proyecto, valor: `${mxnCorto(x.monto)} · ${plural(x.n, "OC", "OC")}`, barra: <Medidor pct={(x.monto / max) * 100} />, orden: x.monto })) };
+          })(),
+          [["ocSinPagar", "Por estatus", PanelOc], ["apoyosComprasFinanzas", "Apoyos", PanelApoyos]],
+        )}>
         <BarraSegmentada titulo="OC sin pagar por estatus" partes={partesOc(o)} formato={fmtMxn} />
         <span className="rl-kpi-s">
           {mxnCorto(o.monto)}
@@ -394,7 +494,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: Esta
         key="diario"
         etiqueta="Checklist diario"
         valor={fmtPct(di.pct)}
-        accion={ver("Checklists", [["checklistsPendientes", PanelChecklists], ["checklistsRealizados", PanelRealizados]])}
+        accion={verChecklists}
       >
         <Medidor pct={di.pct} />
         <span className="rl-kpi-s">{di.diasConCambio === 0 ? "Sin cambios de operador en el periodo" : `${fmtNum(di.diasConDiario)} de ${plural(di.diasConCambio, "día", "días")} con cambio de operador`}</span>
@@ -404,7 +504,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: Esta
         key="semanal"
         etiqueta="Checklist semanal"
         valor={fmtPct(se.pct)}
-        accion={ver("Checklists", [["checklistsPendientes", PanelChecklists], ["checklistsRealizados", PanelRealizados]])}
+        accion={verChecklists}
       >
         <Medidor pct={se.pct} />
         <span className="rl-kpi-s">
@@ -420,7 +520,11 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto }: { d: Esta
         key="gps"
         etiqueta="Sin movimiento GPS"
         valor={fmtNum(c.gpsSinMovimiento + c.gpsSinReporte)}
-        accion={ver("GPS del periodo", [["gpsSinMovimiento", PanelGps], ["movimientoSinTurno", PanelSinTurno]])}
+        accion={ver(
+          "GPS del periodo",
+          { nota: "Unidades sin movimiento o sin reporte GPS por proyecto, contra sus unidades activas.", filas: contarPorProyecto(d.gpsSinMovimiento).map((x) => ({ proyecto: x.proyecto, valor: `${fmtNum(x.n)} de ${fmtNum(unidadesDe.get(x.proyecto) ?? 0)}`, barra: <Medidor pct={pctDe(x.n, unidadesDe.get(x.proyecto) ?? 0)} tono="gris" />, orden: x.n })) },
+          [["gpsSinMovimiento", "GPS", PanelGps], ["movimientoSinTurno", "Sin turno", PanelSinTurno]],
+        )}
       >
         <BarraSegmentada titulo="GPS de las unidades activas" partes={partesGps(c)} formato={fmtNum} />
         <span className="rl-kpi-s">
