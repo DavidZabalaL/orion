@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Search, Sparkles } from "lucide-react";
 import { CATEGORIA_GASTO_LABEL } from "@/lib/categorias-gasto";
 import { TIPO_VEHICULO_LABEL } from "@/lib/estatus";
@@ -1498,15 +1498,6 @@ const PANELES: Record<SeccionReporteId, (p: PP) => ReactNode> = {
 export function BloqueReporte({ datos, secciones, tendencia, token, bloquePorProyecto, datosProyecto }: { datos: EstatusFlota; secciones: SeccionReporteId[]; tendencia: PuntoTendencia[]; token: string; bloquePorProyecto: Record<string, string>; datosProyecto: Record<string, EstatusFlota> }) {
   const conProyecto = datos.filasProyecto.length > 1;
   const i = tendencia.findIndex((p) => p.token === token);
-  // Ligas del correo: ?ver=<tarjeta> abre su detalle al cargar; se quita de la URL para no reabrirlo al cambiar de pestaña.
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    const ver = url.searchParams.get("ver");
-    if (!ver) return;
-    url.searchParams.delete("ver");
-    window.history.replaceState(null, "", url);
-    document.querySelector<HTMLButtonElement>(`button[data-kpi="${CSS.escape(ver)}"]`)?.click();
-  }, []);
   return (
     <>
       <Kpis d={datos} visibles={new Set(secciones)} previo={i > 0 ? tendencia[i - 1] : null} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} datosProyecto={datosProyecto} />

@@ -67,6 +67,17 @@ export function TableroReporte({ token, nombre, desde, hasta, creadoEn, recalcul
     return () => ro.disconnect();
   }, []);
 
+  // Ligas del correo: ?ver=<tarjeta> abre su detalle al cargar. Espera a que la pestaña del hash esté montada
+  // (al hidratar se pinta primero sin hash) y quita ?ver para no reabrirlo al cambiar de pestaña.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const ver = url.searchParams.get("ver");
+    if (!ver || url.hash.slice(1) !== hash) return;
+    url.searchParams.delete("ver");
+    window.history.replaceState(null, "", url);
+    document.querySelector<HTMLButtonElement>(`button[data-kpi="${window.CSS.escape(ver)}"]`)?.click();
+  }, [hash]);
+
   // Escape cierra el chat y el foco regresa al botón flotante.
   useEffect(() => {
     if (!chatAbierto) return;
