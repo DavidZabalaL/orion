@@ -10,6 +10,8 @@ import { KABAT_LOGO_DATA_URI } from "@/components/dashboard/kabat-logo-base64";
 import type { EstatusFlota, EstatusFlotaReporte, FilaProyectoReporte } from "@/lib/reportes/estatus-flota";
 import { ORDEN_SECCIONES_DEFAULT, type SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
 import { fmtMxn, fmtMxnCompacto } from "@/components/reportes/en-linea/reglas-reporte";
+import { armarInformeDireccion } from "@/lib/reportes/informe-direccion";
+import type { TendenciaReporte } from "@/lib/reportes/reporte-generado";
 
 const NAVY = "#0f1b2d";
 const BLUE = "#2b7fff";
@@ -99,10 +101,13 @@ function tarjetasKpi(d: EstatusFlota, secciones: SeccionReporteId[], liga: strin
   const pctAnual = d.presupuestoAnual > 0 ? (d.gastoAcumuladoAnio / d.presupuestoAnual) * 100 : null;
   const t: string[] = [];
   if (vis.has("disponibilidad")) {
-    t.push(tarjeta("Unidades disponibles", kpi(`${n(c.disponiblesAlCorte)} / ${n(c.activas)}`, `${n(c.noDisponiblesAlCorte)} no disponibles al corte`), a("disponibles")));
+    const pctDisp = c.activas > 0 ? pctTexto((c.disponiblesAlCorte / c.activas) * 100) : null;
+    t.push(tarjeta("Unidades disponibles", kpi(`${n(c.disponiblesAlCorte)} / ${n(c.activas)}`, `${pctDisp ? `${pctDisp} de disponibilidad · ` : ""}${n(c.noDisponiblesAlCorte)} fuera de servicio`), a("disponibles")));
     t.push(tarjeta("SLA del periodo", kpi(pctTexto(d.slaPromedio), "Disponibilidad promedio"), a("sla")));
   }
-  if (vis.has("tablaProyectos")) t.push(tarjeta("Gasto del periodo", kpi(esc(mxn(d.gastoTotal)), `Mes en curso: ${mxn(d.gastoTotalMes)}`), a("gasto")));
+  const asignado = d.presupuestoMes.asignado;
+  if (vis.has("tablaProyectos"))
+    t.push(tarjeta("Gasto del mes", kpi(esc(mxn(d.gastoTotalMes)), asignado > 0 ? `${pctTexto((d.gastoTotalMes / asignado) * 100)} del presupuesto mensual de ${fmtMxnCompacto(asignado)}` : "Sin presupuesto mensual capturado"), a("gasto")));
   if (vis.has("presupuestoPartidas"))
     t.push(tarjeta("Presupuesto anual ejercido", kpi(pctAnual === null ? "Sin presupuesto" : pctTexto(pctAnual), `${fmtMxnCompacto(d.gastoAcumuladoAnio)} de ${fmtMxnCompacto(d.presupuestoAnual)}`, pctAnual === null ? null : pctAnual > 100 ? RED : GREEN), a("presupuesto")));
   if (vis.has("ocSinPagar")) t.push(tarjeta("OC sin pagar", kpi(n(d.ocSinPagar.total), mxn(d.ocSinPagar.monto)), a("oc")));
@@ -110,25 +115,30 @@ function tarjetasKpi(d: EstatusFlota, secciones: SeccionReporteId[], liga: strin
     t.push(tarjeta("Checklist diario", kpi(pctTexto(d.checklistDiario.pct), `${n(d.checklistDiario.diasConDiario)} de ${n(d.checklistDiario.diasConCambio)} días con cambio de operador`), a("diario")));
     t.push(tarjeta("Checklist semanal", kpi(pctTexto(d.checklistSemanal.pct), `${n(d.checklistSemanal.conSemanal)} de ${n(d.checklistSemanal.disponibles)} unidades disponibles`), a("semanal")));
   }
+  if (vis.has("siniestros")) t.push(tarjeta("Siniestros en el año", kpi(n(d.siniestrosAcumuladoAnio), `${n(d.siniestrosPeriodo)} en el periodo`), a("siniestros")));
   if (vis.has("gpsSinMovimiento")) t.push(tarjeta("Sin movimiento GPS", kpi(n(c.gpsSinMovimiento + c.gpsSinReporte), `${n(c.gpsSinMovimiento)} sin movimiento · ${n(c.gpsSinReporte)} sin reporte`), a("gps")));
-  // De 4 en 4: en 680 px de ancho caben sin apretar las cifras.
-  return Array.from({ length: Math.ceil(t.length / 4) }, (_, i) => filaTarjetas(t.slice(i * 4, i * 4 + 4))).join("");
+  // De 4 en 4 (en 680 px caben sin apretar las cifras), o de 3 en 3 si con 4 quedaría una sola en la última fila.
+  const porFila = t.length % 4 === 1 && t.length % 3 !== 1 ? 3 : 4;
+  return Array.from({ length: Math.ceil(t.length / porFila) }, (_, i) => filaTarjetas(t.slice(i * porFila, i * porFila + porFila))).join("");
 }
 
 /** Viñetas del resumen breve; sin el bloque general, cada proyecto lleva su nombre arriba de las suyas. */
-function resumenBreve(bloques: EstatusFlota[], conNombre: boolean, liga: string | null, bloqueDe: (b: EstatusFlota) => string): string {
-  const conTexto = bloques.filter((b) => b.resumenTexto.length > 0);
+/** Resumen con el formato de dirección (ver informe-direccion.ts): indicadores, hallazgos y acciones de cada bloque. */
+function resumenBreve(bloques: EstatusFlota[], conNombre: boolean, liga: string | null, bloqueDe: (b: EstatusFlota) => string, tendencia: TendenciaReporte): string {
+  const conTexto = bloques;
   if (conTexto.length === 0) return "";
-  const vinetas = (b: EstatusFlota) => `
+  const vineta = (t: string) => `<tr><td width="16" valign="top" style="font-size:13px; line-height:20px; color:${BLUE};">•</td><td valign="top" style="font-size:13px; line-height:20px; color:${NAVY}; padding-bottom:4px;">${esc(t)}</td></tr>`;
+  const vinetas = (b: EstatusFlota) => {
+    const inf = armarInformeDireccion(b, tendencia[conNombre ? b.proyectoLabel : "general"] ?? []);
+    const grupo = (titulo: string, lineas: string[]) =>
+      lineas.length === 0 ? "" : `<div style="font-size:10px; font-weight:bold; color:${SLATE}; letter-spacing:0.6px; margin:10px 0 4px 0;">${titulo}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${lineas.map(vineta).join("")}</table>`;
+    return `
       ${conNombre ? `<div style="font-size:12px; font-weight:bold; color:${NAVY}; margin:8px 0 4px 0;">${vinculo(ligaA(liga, { bloque: bloqueDe(b) }), esc(b.proyectoLabel))}</div>` : ""}
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-        ${b.resumenTexto
-          .map((t) => `<tr><td width="16" valign="top" style="font-size:13px; line-height:20px; color:${BLUE};">•</td><td valign="top" style="font-size:13px; line-height:20px; color:${NAVY}; padding-bottom:4px;">${esc(t)}</td></tr>`)
-          .join("")}
-      </table>`;
+      ${grupo("INDICADORES PRINCIPALES", inf.indicadores)}${grupo("PRINCIPALES HALLAZGOS", inf.hallazgos)}${grupo("ACCIONES PRIORITARIAS", inf.acciones)}`;
+  };
   return `
     <div style="background:#ffffff; border:1px solid ${BORDER}; border-radius:8px; padding:14px 18px; margin-bottom:16px;">
-      ${seccionTitulo("RESUMEN", ligaA(liga, { bloque: conNombre ? undefined : "general" }))}
+      ${seccionTitulo("RESUMEN PARA DIRECCIÓN", ligaA(liga, { bloque: conNombre ? undefined : "general" }))}
       ${conTexto.map(vinetas).join("")}
     </div>`;
 }
@@ -139,7 +149,7 @@ function celdaPresupuesto(pct: number | null): string {
   return `<span style="font-weight:bold; color:${pct > 100 ? RED : GREEN};">${Math.round(pct * 10) / 10}%</span>`;
 }
 
-function tablaProyectos(filas: FilaProyectoReporte[], liga: string | null, bloqueDeProyecto: (proyecto: string) => string | undefined): string {
+function tablaProyectos(filas: FilaProyectoReporte[], liga: string | null, bloqueDeProyecto: (proyecto: string) => string | undefined, gastoMes: (proyecto: string) => number | null): string {
   if (filas.length === 0) return "";
   const th = (texto: string, align = "right") =>
     `<td align="${align}" style="padding:6px 10px; font-size:9px; font-weight:bold; color:${SLATE}; border-bottom:1px solid ${BORDER};">${texto}</td>`;
@@ -148,14 +158,14 @@ function tablaProyectos(filas: FilaProyectoReporte[], liga: string | null, bloqu
     <div style="margin-bottom:16px;">
       ${seccionTitulo("POR PROYECTO", ligaA(liga, { ver: "gasto", bloque: "general" }))}
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff; border:1px solid ${BORDER}; border-radius:8px; border-collapse:collapse; font-size:12px;">
-        <tr style="background:${SURFACE};">${th("PROYECTO", "left")}${th("UNIDADES DISP./TOTAL")}${th("SLA")}${th("GASTO DEL PERIODO")}${th("EJERCIDO ANUAL VS. PRESUPUESTO")}</tr>
+        <tr style="background:${SURFACE};">${th("PROYECTO", "left")}${th("UNIDADES DISP./TOTAL")}${th("SLA")}${th("GASTO DEL MES")}${th("EJERCIDO ANUAL VS. PRESUPUESTO")}</tr>
         ${filas
           .map(
             (f) => {
               // Cada celda abre en la pestaña del proyecto el detalle de su cifra.
               const bloque = bloqueDeProyecto(f.proyecto);
               const a = (ver?: string) => ligaA(liga, { ver, bloque });
-              return `<tr>${td(`<span style="font-weight:600;">${esc(f.proyecto)}</span>`, "left", a())}${td(`${f.disponiblesAlCorte}/${f.totalUnidades}`, "right", a("disponibles"))}${td(f.slaPromedio !== null ? `${f.slaPromedio}%` : "—", "right", a("sla"))}${td(esc(fmtMoney(f.gastoTotal)), "right", a("gasto"))}${td(celdaPresupuesto(f.pctPresupuestoAnual), "right", a("presupuesto"))}</tr>`;
+              return `<tr>${td(`<span style="font-weight:600;">${esc(f.proyecto)}</span>`, "left", a())}${td(`${f.disponiblesAlCorte}/${f.totalUnidades}`, "right", a("disponibles"))}${td(f.slaPromedio !== null ? `${f.slaPromedio}%` : "—", "right", a("sla"))}${td(gastoMes(f.proyecto) === null ? "—" : esc(fmtMoney(gastoMes(f.proyecto) ?? 0)), "right", a("gasto"))}${td(celdaPresupuesto(f.pctPresupuestoAnual), "right", a("presupuesto"))}</tr>`;
             }
           )
           .join("")}
@@ -264,7 +274,8 @@ export function generarEstatusFlotaHtml(
   liga: string | null,
   secciones: SeccionReporteId[] = ORDEN_SECCIONES_DEFAULT,
   incluirGeneral = true,
-  vistasDashboard: VistaDashboardReporte[] = []
+  vistasDashboard: VistaDashboardReporte[] = [],
+  tendencia: TendenciaReporte = {}
 ): string {
   const bloques = incluirGeneral ? [datos.general] : datos.porProyecto;
   // Mismas pestañas que arma la página (tablero-reporte.tsx): #proyecto-N en el orden de porProyecto.
@@ -272,9 +283,13 @@ export function generarEstatusFlotaHtml(
     const i = datos.porProyecto.findIndex((p) => p.proyectoLabel === proyecto);
     return i >= 0 ? `proyecto-${i + 1}` : incluirGeneral ? "general" : undefined;
   };
+  // Gasto del mes por proyecto desde su propio bloque; «Sin proyecto» es lo que resta del total del mes (mismo criterio que la página).
+  const asignadoMes = datos.porProyecto.reduce((t, p) => t + p.gastoTotalMes, 0);
+  const gastoMesDe = (proyecto: string) =>
+    datos.porProyecto.find((p) => p.proyectoLabel === proyecto)?.gastoTotalMes ?? (incluirGeneral && proyecto === "Sin proyecto" ? Math.max(0, datos.general.gastoTotalMes - asignadoMes) : null);
   const seccionesCorreo: Partial<Record<SeccionReporteId, () => string>> = {
-    resumenBreve: () => resumenBreve(bloques, !incluirGeneral, liga, (b) => bloqueDeProyecto(b.proyectoLabel) ?? ""),
-    tablaProyectos: () => tablaProyectos(bloques.flatMap((b) => b.filasProyecto), liga, bloqueDeProyecto),
+    resumenBreve: () => resumenBreve(bloques, !incluirGeneral, liga, (b) => bloqueDeProyecto(b.proyectoLabel) ?? "", tendencia),
+    tablaProyectos: () => tablaProyectos(bloques.flatMap((b) => b.filasProyecto), liga, bloqueDeProyecto, gastoMesDe),
   };
   const cuerpo = [incluirGeneral ? tarjetasKpi(datos.general, secciones, liga) : "", ...secciones.map((id) => seccionesCorreo[id]?.() ?? ""), bloqueLiga(liga), ...vistasDashboard.map(bloqueVistaDashboard)].join("");
 

@@ -9,7 +9,7 @@ import { logActivity } from "@/lib/activity";
 import { proyectosPermitidosParaModulo } from "@/lib/proyectos-usuario";
 import { calcularEstatusFlotaReporte, type EstatusFlotaReporte } from "@/lib/reportes/estatus-flota";
 import { generarEstatusFlotaHtml, ligaReporteEnLinea } from "@/lib/reportes/estatus-flota-html";
-import { crearReporteGenerado, nuevoTokenReporte, type ConfigReporteGenerado } from "@/lib/reportes/reporte-generado";
+import { crearReporteGenerado, nuevoTokenReporte, obtenerTendenciaReporte, type ConfigReporteGenerado, type TendenciaReporte } from "@/lib/reportes/reporte-generado";
 import { calcularVistasDashboardReporte, adjuntosGraficas } from "@/lib/reportes/vista-dashboard-reporte";
 import { sanearOrdenSecciones, sanearSeccionesOcultas, seccionesVisibles, type SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
 import type { CampoExtraSeleccionado } from "@/lib/reportes/campos-extra-tipos";
@@ -435,6 +435,7 @@ export async function enviarEstatusFlotaAhora(
     const config = configFoto(input, permitidos, seleccion);
     // Si la foto no se guarda, el correo sale igual, sin liga y con aviso.
     let liga: string | null = null;
+    let tendencia: TendenciaReporte = {};
     try {
       // Solo a los históricos de una programación propia: comparten liga y deben tener el mismo alcance de proyectos.
       const propia = input.reporteProgramadoId
@@ -442,10 +443,11 @@ export async function enviarEstatusFlotaAhora(
         : null;
       const { token } = await crearReporteGenerado({ datos, config, reporteProgramadoId: propia?.id ?? null, creadoPorId: usuarioId });
       liga = ligaReporteEnLinea(token);
+      if (propia) tendencia = await obtenerTendenciaReporte({ reporteProgramadoId: propia.id, hasta: datos.hasta }).catch(() => ({}));
     } catch (e) {
       console.error("[enviarEstatusFlotaAhora] no se guardó la foto del reporte:", e);
     }
-    const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard);
+    const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard, tendencia);
     const envio = await enviarReporteEstatusFlotaHtml({ destinatarios: input.destinatarios, html, imagenesInline: adjuntosGraficas(vistasDashboard) });
     if (!envio.enviado) return { ok: false, error: envio.error ?? "No se pudo enviar el correo." };
     return liga ? { ok: true } : { ok: true, aviso: "Correo enviado, pero sin liga al reporte en línea: no se pudo guardar." };

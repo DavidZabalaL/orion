@@ -13,7 +13,7 @@ import { enviarReporteBI, enviarReporteEstatusFlotaHtml } from "@/lib/email";
 import { registrarAccesoReporteBI } from "@/lib/bi/auditoria";
 import { calcularEstatusFlotaReporte } from "@/lib/reportes/estatus-flota";
 import { generarEstatusFlotaHtml, ligaReporteEnLinea } from "@/lib/reportes/estatus-flota-html";
-import { crearReporteGenerado, type ConfigReporteGenerado } from "@/lib/reportes/reporte-generado";
+import { crearReporteGenerado, obtenerTendenciaReporte, type ConfigReporteGenerado, type TendenciaReporte } from "@/lib/reportes/reporte-generado";
 import { calcularVistasDashboardReporte, adjuntosGraficas } from "@/lib/reportes/vista-dashboard-reporte";
 import type { CampoExtraSeleccionado } from "@/lib/reportes/campos-extra-tipos";
 import { sanearOrdenSecciones, sanearSeccionesOcultas, seccionesVisibles } from "@/lib/reportes/estatus-flota-secciones";
@@ -97,11 +97,14 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
       const incluirHoy = filtros?.incluirHoy === true;
       // Si la foto no se guarda, el correo sale igual (sin liga, con aviso) y el error queda en la ejecución.
       let liga: string | null = null;
+      // Rangos de los últimos cortes para el resumen de dirección; sin ellos el correo sale igual.
+      let tendencia: TendenciaReporte = {};
       try {
         // Un reintento del mismo envío reutiliza la foto de ese corte en vez de duplicarla en los históricos.
         const previa = await prisma.reporteGenerado.findFirst({ where: { reporteProgramadoId: reporte.id, hasta: datos.hasta }, select: { token: true } });
         const { token } = previa ?? (await crearReporteGenerado({ datos, config, reporteProgramadoId: reporte.id, creadoPorId: null }));
         liga = ligaReporteEnLinea(token);
+        tendencia = await obtenerTendenciaReporte({ reporteProgramadoId: reporte.id, hasta: datos.hasta }).catch(() => ({}));
       } catch (e) {
         avisoFoto = ` Sin liga al reporte en línea: no se guardó la foto (${e instanceof Error ? e.message : String(e)}).`;
       }
@@ -115,7 +118,7 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
       const vistasDashboard = vistaDashboardIds.length > 0
         ? await calcularVistasDashboardReporte(vistaDashboardIds, permitidosCreador)
         : [];
-      const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard);
+      const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard, tendencia);
       totalRegistros = datos.general.totalUnidades;
       const corte = datos.hasta.toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
       envio = await enviarReporteEstatusFlotaHtml({

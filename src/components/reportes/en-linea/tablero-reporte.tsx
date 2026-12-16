@@ -326,6 +326,8 @@ button.rl-kpi:hover{border-color:color-mix(in srgb,var(--color-primary) 60%,tran
 .rl-tip-r i{display:inline-block;width:12px;height:3px;border-radius:2px}
 .rl-tip-r b{font-variant-numeric:tabular-nums;color:var(--sidebar-text-active)}
 
+.rl-informe{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px 24px}
+.rl-informe h3{margin-bottom:6px;font-size:var(--text-xs);font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--sidebar-text)}
 .rl-hbars{display:grid;gap:4px}
 .rl-hbar{display:grid;grid-template-columns:minmax(90px,36%) minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;padding:5px 6px;border-radius:6px;font-size:var(--text-base);color:var(--field-text);text-align:left}
 button.rl-hbar{cursor:pointer}

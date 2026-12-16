@@ -12,6 +12,7 @@ import { LABEL_MOTIVO, TIPO_SINIESTRO_LABEL, ESTATUS_SINIESTRO_LABEL, ESTATUS_GA
 import type { SeccionReporteId } from "@/lib/reportes/estatus-flota-secciones";
 import type { ApoyoReporteItem, CuadreUnidades, EstatusFlota, FilaProyectoReporte, IndisponibilidadUnidad, OcSinPagarReporte, UnidadReporteItem } from "@/lib/reportes/estatus-flota";
 import type { PuntoTendencia } from "@/lib/reportes/reporte-generado";
+import { armarInformeDireccion } from "@/lib/reportes/informe-direccion";
 import { BarraSegmentada, Delta, GraficaTendencia, LeyendaPartes, Medidor, Pill, useTablero, type Parte, type Tono } from "./graficas";
 import { cambioMes, columnasGasto, estadoPresupuesto, fmtMxn, fmtMxnCompacto, fmtNum, fmtPct, fmtValorMes, grupoGasto, totalFilasProyecto, type ColumnasGasto } from "./reglas-reporte";
 
@@ -413,7 +414,7 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
         <DetalleKpi
           pestanas={[
             ...(conProyecto && porProyecto && porProyecto.filas.length > 0 ? [{ id: "proyecto", etiqueta: "Por proyecto", contenido: <PorProyectoMetrica {...porProyecto} bloquePorProyecto={bloquePorProyecto} detalle={(proyecto) => detalleProyecto(proyecto, paneles)} /> }] : []),
-            ...paneles.filter(([id]) => visibles.has(id)).map(([id, etiqueta, P], i) => ({ id: `${id}-${i}`, etiqueta, contenido: <P d={d} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} /> })),
+            ...paneles.filter(([id]) => visibles.has(id)).map(([id, etiqueta, P], i) => ({ id: `${id}-${i}`, etiqueta, contenido: <P d={d} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} datosProyecto={datosProyecto} /> })),
           ]}
         />,
       ),
@@ -426,7 +427,9 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
     return <DetalleKpi etiqueta={`Vista de ${proyecto}`} pestanas={ps.map(([id, etiqueta, P], i) => ({ id: `${id}-${i}`, etiqueta, contenido: <P d={dp} conProyecto={false} bloquePorProyecto={bloquePorProyecto} /> }))} />;
   };
   const fp = d.filasProyecto;
-  const maxGasto = Math.max(1, ...fp.map((f) => f.gastoTotal));
+  // Gasto del mes en curso (lo que sigue dirección), por proyecto desde su propio bloque.
+  const gastoMesDe = (proyecto: string) => datosProyecto[proyecto] ?? null;
+  const maxGasto = Math.max(1, ...fp.map((f) => gastoMesDe(f.proyecto)?.gastoTotalMes ?? 0));
   const unidadesDe = new Map(fp.map((f) => [f.proyecto, f.totalUnidades]));
   const pctDe = (n: number, total: number) => (total > 0 ? (n / total) * 100 : null);
   const c = d.cuadre;
@@ -465,7 +468,10 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
         )}
       >
         <BarraSegmentada titulo="Unidades al corte" partes={partesUnidades(c)} formato={fmtNum} conPct={false} />
-        <span className="rl-kpi-s">{plural(c.noDisponiblesAlCorte, "no disponible", "no disponibles")} al corte</span>
+        <span className="rl-kpi-s">
+          {c.activas > 0 && `${fmtPct((c.disponiblesAlCorte / c.activas) * 100)} de disponibilidad · `}
+          {plural(c.noDisponiblesAlCorte, "fuera de servicio", "fuera de servicio")} al corte
+        </span>
         <Delta actual={c.disponiblesAlCorte} anterior={ant("disponibles")} mejorSiSube formato="num" contra={contra} />
       </Kpi>,
       <Kpi key="sla" clave="sla" etiqueta="SLA del periodo" valor={fmtPct(d.slaPromedio)} proyectos={enTarjeta(ppSla)} accion={ver(
@@ -481,19 +487,22 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
   }
   if (visibles.has("tablaProyectos")) {
     const ppGasto: PorProyecto = {
-      cab: "Gasto por proyecto",
-      nota: "Gasto del periodo por proyecto, con su reparto por partida; el largo de la barra compara proyectos.",
-      filas: fp.map((f) => ({ proyecto: f.proyecto, valor: fmtMxn(f.gastoTotal), corto: fmtMxnCompacto(f.gastoTotal), barra: <span style={{ display: "block", width: `${Math.max(2, (f.gastoTotal / maxGasto) * 100)}%` }}><BarraSegmentada titulo={`Gasto de ${f.proyecto} por partida`} partes={partesGasto(columnasGasto(f.gastoPorCategoria))} formato={fmtMxn} /></span>, orden: f.gastoTotal })),
+      cab: "Gasto del mes por proyecto",
+      nota: "Gasto del mes en curso por proyecto, con su reparto por partida; el largo de la barra compara proyectos.",
+      filas: fp.flatMap((f) => {
+        const m = gastoMesDe(f.proyecto);
+        if (!m) return [];
+        return [{ proyecto: f.proyecto, valor: fmtMxn(m.gastoTotalMes), corto: fmtMxnCompacto(m.gastoTotalMes), barra: <span style={{ display: "block", width: `${Math.max(2, (m.gastoTotalMes / maxGasto) * 100)}%` }}><BarraSegmentada titulo={`Gasto del mes de ${f.proyecto} por partida`} partes={partesGasto(columnasGasto(m.gastoPorCategoriaMes))} formato={fmtMxn} /></span>, orden: m.gastoTotalMes }];
+      }),
     };
     tarjetas.push(
-      <Kpi key="gasto" clave="gasto" etiqueta="Gasto del periodo" valor={mxnCorto(d.gastoTotal)} proyectos={enTarjeta(ppGasto)} accion={ver(
-          "Gasto del periodo",
+      <Kpi key="gasto" clave="gasto" etiqueta="Gasto del mes" valor={mxnCorto(d.gastoTotalMes)} proyectos={enTarjeta(ppGasto)} accion={ver(
+          "Gasto del mes",
           ppGasto,
-          [["tablaProyectos", "Por partida", PanelGastoPeriodo], ...(conProyecto ? [["tablaProyectos", "Tabla de proyectos", PanelPorProyecto] as [SeccionReporteId, string, (p: PP) => ReactNode]] : []), ["mesVsMes", "Mes contra mes", PanelMesVsMes]],
+          [["tablaProyectos", "Por partida", PanelGastoMes], ...(conProyecto ? [["tablaProyectos", "Tabla de proyectos", PanelPorProyecto] as [SeccionReporteId, string, (p: PP) => ReactNode]] : []), ["mesVsMes", "Mes contra mes", PanelMesVsMes]],
         )}>
-        <BarraSegmentada titulo="Gasto del periodo por partida" partes={partesGasto(columnasGasto(d.gastoPorCategoria))} formato={fmtMxn} />
-        <span className="rl-kpi-s">Mes en curso: {mxnCorto(d.gastoTotalMes)}</span>
-        <Delta actual={d.gastoTotal} anterior={ant("gasto")} mejorSiSube={false} formato="mxn" contra={contra} />
+        <BarraSegmentada titulo="Gasto del mes por partida" partes={partesGasto(columnasGasto(d.gastoPorCategoriaMes))} formato={fmtMxn} />
+        <span className="rl-kpi-s">{d.presupuestoMes.asignado > 0 ? `${fmtPct((d.gastoTotalMes / d.presupuestoMes.asignado) * 100)} del presupuesto mensual de ${fmtMxnCompacto(d.presupuestoMes.asignado)}` : "Sin presupuesto mensual capturado"}</span>
       </Kpi>,
     );
   }
@@ -588,6 +597,14 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
       </Kpi>,
     );
   }
+  if (visibles.has("siniestros")) {
+    const ppSin: PorProyecto = { cab: "En el periodo por proyecto", nota: "Siniestros del periodo por proyecto.", filas: contarPorProyecto(d.siniestrosDetalle).map((x) => ({ proyecto: x.proyecto, valor: plural(x.n, "siniestro", "siniestros"), corto: fmtNum(x.n), barra: <Medidor pct={pctDe(x.n, Math.max(1, d.siniestrosPeriodo))} tono="gris" />, orden: x.n })) };
+    tarjetas.push(
+      <Kpi key="siniestros" clave="siniestros" etiqueta="Siniestros en el año" valor={fmtNum(d.siniestrosAcumuladoAnio)} proyectos={enTarjeta(ppSin)} accion={ver("Siniestros", ppSin, [["siniestros", "Siniestros", PanelSiniestros]])}>
+        <span className="rl-kpi-s">{plural(d.siniestrosPeriodo, "en el periodo", "en el periodo")}</span>
+      </Kpi>,
+    );
+  }
   return tarjetas.length > 0 ? <div className="rl-kpis">{tarjetas}</div> : null;
 }
 
@@ -641,10 +658,16 @@ function PanelTendencia({ puntos, token }: { puntos: PuntoTendencia[]; token: st
 
 // ── Paneles por sección ─────────────────────────────────────────────────────
 
-type PP = { d: EstatusFlota; conProyecto: boolean; bloquePorProyecto: Record<string, string> };
+type PP = { d: EstatusFlota; conProyecto: boolean; bloquePorProyecto: Record<string, string>; tendencia?: PuntoTendencia[]; datosProyecto?: Record<string, EstatusFlota> };
 
-function PanelResumen({ d }: PP) {
+function PanelResumen({ d, tendencia }: PP) {
   const id = useId();
+  const inf = armarInformeDireccion(d, tendencia);
+  const grupos = [
+    ["Indicadores principales", inf.indicadores],
+    ["Principales hallazgos", inf.hallazgos],
+    ["Acciones prioritarias", inf.acciones],
+  ] as const;
   return (
     <section className="rl-panel rl-ancho rl-insight" aria-labelledby={id}>
       <header className="rl-panel-hd">
@@ -653,20 +676,25 @@ function PanelResumen({ d }: PP) {
             <Sparkles size={16} />
           </span>
           <div>
-            <h2 id={id}>Resumen del periodo</h2>
-            <p className="rl-sub">Lo más importante del reporte, armado con reglas fijas a partir de sus datos.</p>
+            <h2 id={id}>Resumen para dirección</h2>
+            <p className="rl-sub">Lo más importante del reporte, armado con reglas fijas a partir de sus datos (sin metas definidas todavía).</p>
           </div>
         </div>
       </header>
-      {d.resumenTexto.length === 0 ? (
-        <Vacio>Sin resumen para este periodo.</Vacio>
-      ) : (
-        <ul className="rl-insight-l">
-          {d.resumenTexto.map((t, i) => (
-            <li key={i}>{t}</li>
-          ))}
-        </ul>
-      )}
+      <div className="rl-informe">
+        {grupos.map(([titulo, lineas]) =>
+          lineas.length === 0 ? null : (
+            <div key={titulo}>
+              <h3>{titulo}</h3>
+              <ul className="rl-insight-l">
+                {lineas.map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+              </ul>
+            </div>
+          ),
+        )}
+      </div>
     </section>
   );
 }
@@ -675,7 +703,7 @@ type Col = "proyecto" | "sla" | "gasto" | "presupuesto";
 type Orden = { col: Col; desc: boolean };
 const COLS_NUM: { id: Col; label: string }[] = [
   { id: "sla", label: "SLA" },
-  { id: "gasto", label: "Gasto del periodo" },
+  { id: "gasto", label: "Gasto del mes" },
   { id: "presupuesto", label: "Presupuesto anual" },
 ];
 const valorCol = (f: FilaProyectoReporte, col: Col): number | string =>
@@ -702,10 +730,10 @@ function CeldasProyecto({ disponibles, total, sla, gasto, gastoTotal, ejercido, 
           <Medidor pct={sla} grosor={4} />
         </span>
       </td>
-      <td className="num" data-label="Gasto del periodo">
+      <td className="num" data-label="Gasto del mes">
         <span className="rl-celda">
           {fmtMxn(gastoTotal)}
-          <BarraSegmentada titulo="Gasto del periodo por partida" partes={partesGasto(gasto)} formato={fmtMxn} grosor={6} />
+          <BarraSegmentada titulo="Gasto del mes por partida" partes={partesGasto(gasto)} formato={fmtMxn} grosor={6} />
         </span>
       </td>
       <td className="num" data-label="Presupuesto anual">
@@ -721,16 +749,32 @@ function CeldasProyecto({ disponibles, total, sla, gasto, gastoTotal, ejercido, 
   );
 }
 
-function PanelPorProyecto({ d, bloquePorProyecto }: PP) {
+/**
+ * Filas por proyecto con el gasto del MES en curso (lo que sigue dirección) en lugar del del periodo:
+ * cada proyecto lo toma de su propio bloque, y «Sin proyecto» es lo que resta del total del mes.
+ */
+function filasConGastoMes(d: EstatusFlota, datosProyecto: Record<string, EstatusFlota> = {}): FilaProyectoReporte[] {
+  const conBloque = d.filasProyecto.filter((f) => datosProyecto[f.proyecto]);
+  const asignado = conBloque.reduce((s, f) => s + datosProyecto[f.proyecto].gastoTotalMes, 0);
+  return d.filasProyecto.map((f) => {
+    const m = datosProyecto[f.proyecto];
+    if (m) return { ...f, gastoTotal: m.gastoTotalMes, gastoPorCategoria: m.gastoPorCategoriaMes };
+    const resto = d.filasProyecto.length - conBloque.length === 1 ? Math.max(0, d.gastoTotalMes - asignado) : 0;
+    return { ...f, gastoTotal: resto, gastoPorCategoria: [] };
+  });
+}
+
+function PanelPorProyecto({ d, bloquePorProyecto, datosProyecto }: PP) {
   const [orden, setOrden] = useState<Orden>({ col: "gasto", desc: true });
   if (d.filasProyecto.length <= 1) return null;
-  const filas = [...d.filasProyecto].sort((a, b) => {
+  const filasMes = filasConGastoMes(d, datosProyecto);
+  const filas = [...filasMes].sort((a, b) => {
     const va = valorCol(a, orden.col);
     const vb = valorCol(b, orden.col);
     const c = typeof va === "string" && typeof vb === "string" ? va.localeCompare(vb, "es") : Number(va) - Number(vb);
     return orden.desc ? -c : c;
   });
-  const t = totalFilasProyecto(d.filasProyecto);
+  const t = totalFilasProyecto(filasMes);
   const sort = (col: Col) => (orden.col === col ? (orden.desc ? "descending" : "ascending") : undefined);
   return (
     <Panel ancho titulo="Por proyecto" sub="Toca un proyecto para ver su detalle. Presupuesto: lo ejercido del 1 de enero al corte contra el anual." accion={<LeyendaCompacta partes={partesGasto(columnasGasto([]))} />}>
@@ -782,16 +826,16 @@ function PanelPorProyecto({ d, bloquePorProyecto }: PP) {
   );
 }
 
-function PanelGastoPeriodo({ d }: PP) {
-  const partes = partesGasto(columnasGasto(d.gastoPorCategoria));
-  const otros = d.gastoPorCategoria.filter((x) => grupoGasto(x.categoria) === "otros" && x.monto > 0).sort((a, b) => b.monto - a.monto);
+function PanelGastoMes({ d }: PP) {
+  const partes = partesGasto(columnasGasto(d.gastoPorCategoriaMes));
+  const otros = d.gastoPorCategoriaMes.filter((x) => grupoGasto(x.categoria) === "otros" && x.monto > 0).sort((a, b) => b.monto - a.monto);
   return (
-    <Panel titulo="Gasto del periodo por partida" sub={`Del ${fmtFecha(d.desde)} al ${fmtFecha(d.hasta)}, sin cancelados. Mes en curso: ${fmtMxn(d.gastoTotalMes)}.`}>
-      <BarraSegmentada titulo="Gasto del periodo por partida" partes={partes} formato={fmtMxn} grosor={12} />
+    <Panel titulo="Gasto del mes por partida" sub={`Mes en curso al ${fmtFecha(d.hasta)}, sin cancelados.`}>
+      <BarraSegmentada titulo="Gasto del mes por partida" partes={partes} formato={fmtMxn} grosor={12} />
       <LeyendaPartes partes={partes} formato={fmtMxn} />
       <p className="rl-total">
-        <span>Total del periodo</span>
-        <b>{fmtMxn(d.gastoTotal)}</b>
+        <span>Total del mes</span>
+        <b>{fmtMxn(d.gastoTotalMes)}</b>
       </p>
       {otros.length > 0 && <p className="rl-nota">En «Otros»: {otros.map((o) => `${etiquetaPartida(o.categoria)} ${fmtMxnCompacto(o.monto)}`).join(" · ")}</p>}
     </Panel>
@@ -802,7 +846,7 @@ function PanelesProyectos(p: PP) {
   return (
     <>
       <PanelPorProyecto {...p} />
-      <PanelGastoPeriodo {...p} />
+      <PanelGastoMes {...p} />
     </>
   );
 }
@@ -1505,7 +1549,7 @@ export function BloqueReporte({ datos, secciones, tendencia, token, bloquePorPro
       <div className="rl-grid">
         {secciones.map((id) => {
           const Seccion = PANELES[id];
-          return <Seccion key={id} d={datos} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} />;
+          return <Seccion key={id} d={datos} conProyecto={conProyecto} bloquePorProyecto={bloquePorProyecto} tendencia={tendencia} datosProyecto={datosProyecto} />;
         })}
       </div>
     </>
