@@ -112,7 +112,6 @@ function tarjetasKpi(d: EstatusFlota, secciones: SeccionReporteId[], liga: strin
     t.push(tarjeta("Presupuesto anual ejercido", kpi(pctAnual === null ? "Sin presupuesto" : pctTexto(pctAnual), `${fmtMxnCompacto(d.gastoAcumuladoAnio)} de ${fmtMxnCompacto(d.presupuestoAnual)}`, pctAnual === null ? null : pctAnual > 100 ? RED : GREEN), a("presupuesto")));
   if (vis.has("ocSinPagar")) t.push(tarjeta("OC sin pagar", kpi(n(d.ocSinPagar.total), mxn(d.ocSinPagar.monto)), a("oc")));
   if (vis.has("checklistsPendientes")) {
-    t.push(tarjeta("Checklist diario", kpi(pctTexto(d.checklistDiario.pct), `${n(d.checklistDiario.diasConDiario)} de ${n(d.checklistDiario.diasConCambio)} días con cambio de operador`), a("diario")));
     t.push(tarjeta("Checklist semanal", kpi(pctTexto(d.checklistSemanal.pct), `${n(d.checklistSemanal.conSemanal)} de ${n(d.checklistSemanal.disponibles)} unidades disponibles`), a("semanal")));
   }
   if (vis.has("siniestros")) t.push(tarjeta("Siniestros en el año", kpi(n(d.siniestrosAcumuladoAnio), `${n(d.siniestrosPeriodo)} en el periodo`), a("siniestros")));
@@ -174,7 +173,8 @@ function tablaProyectos(filas: FilaProyectoReporte[], liga: string | null, bloqu
 }
 
 /** Botón a la foto en línea (mismo botón que los demás correos, src/lib/email.ts); sin liga, un aviso. */
-function bloqueLiga(liga: string | null): string {
+function bloqueLiga(liga: string | null, soloCorreo: boolean): string {
+  if (soloCorreo) return "";
   if (!liga) {
     return `
     <div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:12px 16px; margin-bottom:16px; font-size:12px; color:#9a3412;">
@@ -266,7 +266,7 @@ function bloqueVistaDashboard(vista: VistaDashboardReporte): string {
  * Correo de "Estatus de flota" (envío manual y programado): resumen breve y
  * tabla por proyecto — del bloque general, o de los proyectos elegidos si no
  * se incluye el general —, el botón a la foto en línea (`liga`; null = no se
- * pudo guardar) y las vistas de dashboard elegidas. `secciones` (visibles, en
+ * pudo guardar o es «solo correo») y las vistas de dashboard elegidas. `secciones` (visibles, en
  * orden) decide si van el resumen y la tabla; el resto vive en la página.
  */
 export function generarEstatusFlotaHtml(
@@ -275,7 +275,9 @@ export function generarEstatusFlotaHtml(
   secciones: SeccionReporteId[] = ORDEN_SECCIONES_DEFAULT,
   incluirGeneral = true,
   vistasDashboard: VistaDashboardReporte[] = [],
-  tendencia: TendenciaReporte = {}
+  tendencia: TendenciaReporte = {},
+  /** «Solo correo»: sin botón ni aviso de la liga, porque no hay página en línea. */
+  soloCorreo = false
 ): string {
   const bloques = incluirGeneral ? [datos.general] : datos.porProyecto;
   // Mismas pestañas que arma la página (tablero-reporte.tsx): #proyecto-N en el orden de porProyecto.
@@ -291,7 +293,7 @@ export function generarEstatusFlotaHtml(
     resumenBreve: () => resumenBreve(bloques, !incluirGeneral, liga, (b) => bloqueDeProyecto(b.proyectoLabel) ?? "", tendencia),
     tablaProyectos: () => tablaProyectos(bloques.flatMap((b) => b.filasProyecto), liga, bloqueDeProyecto, gastoMesDe),
   };
-  const cuerpo = [incluirGeneral ? tarjetasKpi(datos.general, secciones, liga) : "", ...secciones.map((id) => seccionesCorreo[id]?.() ?? ""), bloqueLiga(liga), ...vistasDashboard.map(bloqueVistaDashboard)].join("");
+  const cuerpo = [incluirGeneral ? tarjetasKpi(datos.general, secciones, liga) : "", ...secciones.map((id) => seccionesCorreo[id]?.() ?? ""), bloqueLiga(liga, soloCorreo), ...vistasDashboard.map(bloqueVistaDashboard)].join("");
 
   const rangoGeneral = `${fmtFechaHtml(datos.desde).toUpperCase()} — ${fmtFechaHtml(datos.hasta).toUpperCase()}`;
   // Hora de México explícita: el servidor corre en UTC y, sin timeZone, un

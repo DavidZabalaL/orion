@@ -416,6 +416,8 @@ export async function enviarEstatusFlotaAhora(
     vistaDashboardId?: string | null;
     /** Vistas guardadas de "Mis dashboards" a incluir — ver vista-dashboard-reporte.ts. */
     vistaDashboardIds?: string[];
+    /** Solo el correo: no guarda foto ni manda liga al reporte en línea. */
+    soloCorreo?: boolean;
   }
 ): Promise<{ ok: true; aviso?: string } | { ok: false; error: string }> {
   if (!(await tienePermisoModulo("M"))) return { ok: false, error: "No tienes permiso para generar este reporte." };
@@ -436,7 +438,7 @@ export async function enviarEstatusFlotaAhora(
     // Si la foto no se guarda, el correo sale igual, sin liga y con aviso.
     let liga: string | null = null;
     let tendencia: TendenciaReporte = {};
-    try {
+    if (!input.soloCorreo) try {
       // Solo a los históricos de una programación propia: comparten liga y deben tener el mismo alcance de proyectos.
       const propia = input.reporteProgramadoId
         ? await prisma.reporteProgramado.findFirst({ where: { id: input.reporteProgramadoId, tipo: TIPO_ESTATUS_FLOTA, creadoPorId: usuarioId }, select: { id: true } })
@@ -447,10 +449,10 @@ export async function enviarEstatusFlotaAhora(
     } catch (e) {
       console.error("[enviarEstatusFlotaAhora] no se guardó la foto del reporte:", e);
     }
-    const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard, tendencia);
+    const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard, tendencia, input.soloCorreo === true);
     const envio = await enviarReporteEstatusFlotaHtml({ destinatarios: input.destinatarios, html, imagenesInline: adjuntosGraficas(vistasDashboard) });
     if (!envio.enviado) return { ok: false, error: envio.error ?? "No se pudo enviar el correo." };
-    return liga ? { ok: true } : { ok: true, aviso: "Correo enviado, pero sin liga al reporte en línea: no se pudo guardar." };
+    return liga || input.soloCorreo ? { ok: true } : { ok: true, aviso: "Correo enviado, pero sin liga al reporte en línea: no se pudo guardar." };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "No se pudo generar el reporte." };
   }
@@ -507,6 +509,8 @@ export type ConfigEstatusFlotaProgramado = {
   incluirGeneral: boolean;
   /** El periodo termina en el momento del envío (hoy parcial) en vez de ayer 23:59 — ver motor-reportes.ts. */
   incluirHoy: boolean;
+  /** Solo el correo, sin foto en la página de reportes ni liga — default false (configuraciones previas mandan liga). */
+  soloCorreo: boolean;
   /** Vista guardada de "Mis dashboards" que se incluye en cada envío (null = ninguna, compatibilidad). */
   vistaDashboardId: string | null;
   /** Vistas guardadas de "Mis dashboards" que se incluyen en cada envío — ver vista-dashboard-reporte.ts. */
@@ -542,6 +546,7 @@ export async function guardarProgramacionEstatusFlota(input: {
   seccionesOcultas?: SeccionReporteId[];
   incluirGeneral: boolean;
   incluirHoy?: boolean;
+  soloCorreo?: boolean;
   vistaDashboardId?: string | null;
   vistaDashboardIds?: string[];
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
@@ -608,6 +613,7 @@ export async function guardarProgramacionEstatusFlota(input: {
       seccionesOcultas: sanearSeccionesOcultas(input.seccionesOcultas),
       incluirGeneral: input.incluirGeneral,
       incluirHoy: input.incluirHoy === true,
+      soloCorreo: input.soloCorreo === true,
       vistaDashboardId,
       vistaDashboardIds,
     },

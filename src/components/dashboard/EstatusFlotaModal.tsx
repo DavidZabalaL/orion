@@ -124,6 +124,7 @@ export function EstatusFlotaModal({
     periodoDias: editando?.periodoDias ?? 7,
     activo: editando?.activo ?? true,
     incluirHoy: editando?.incluirHoy ?? false,
+    soloCorreo: editando?.soloCorreo ?? false,
   });
   const [guardando, setGuardando] = useState(false);
   const [cambiandoEnlace, setCambiandoEnlace] = useState(false);
@@ -254,6 +255,7 @@ export function EstatusFlotaModal({
       reporteProgramadoId: programacion.id,
       vistaDashboardIds,
       vistaDashboardId: vistaDashboardIds[0] ?? null,
+      soloCorreo: programacion.soloCorreo,
     });
     setEnviando(false);
     setMensaje(res.ok ? { tipo: "ok", texto: res.aviso ?? "Correo enviado." } : { tipo: "error", texto: res.error });
@@ -662,6 +664,7 @@ export function EstatusFlotaModal({
                 <label style={labelStyle}>Destinatarios (separados por coma)</label>
                 <input value={destinatarios} onChange={(e) => setDestinatarios(e.target.value)} placeholder="nombre@grupokabat.com" style={fieldStyle} />
               </div>
+              <DestinoEnvio soloCorreo={programacion.soloCorreo} onChange={(soloCorreo) => setProgramacion((p) => ({ ...p, soloCorreo }))} />
 
               <button
                 onClick={enviarAhora}
@@ -676,7 +679,7 @@ export function EstatusFlotaModal({
           ) : (
             <>
               <p style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text)" }}>
-                Se guarda todo lo de arriba (resumen general, dashboards, proyectos, datos adicionales y secciones) junto con esta programación. Cada envío cubre el periodo elegido, cerrado al día anterior, y trae la liga a su reporte en línea, con los envíos anteriores como históricos.
+                Se guarda todo lo de arriba (resumen general, dashboards, proyectos, datos adicionales y secciones) junto con esta programación. Cada envío cubre el periodo elegido, cerrado al día anterior{programacion.soloCorreo ? "; solo llega el correo, sin página en línea." : ", y trae la liga a su reporte en línea, con los envíos anteriores como históricos."}
               </p>
               <div>
                 <label style={labelStyle}>Nombre</label>
@@ -691,6 +694,7 @@ export function EstatusFlotaModal({
                 <label style={labelStyle}>Destinatarios (separados por coma)</label>
                 <input value={destinatarios} onChange={(e) => setDestinatarios(e.target.value)} placeholder="nombre@grupokabat.com" style={fieldStyle} />
               </div>
+              <DestinoEnvio soloCorreo={programacion.soloCorreo} onChange={(soloCorreo) => setProgramacion((p) => ({ ...p, soloCorreo }))} />
               <div className="flex flex-wrap gap-3">
                 <div className="min-w-[140px] flex-1">
                   <label style={labelStyle}>Frecuencia</label>
@@ -818,6 +822,39 @@ export function EstatusFlotaModal({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Destino del envío: correo con liga a la página de reportes (foto e históricos), o solo el correo. */
+function DestinoEnvio({ soloCorreo, onChange }: { soloCorreo: boolean; onChange: (soloCorreo: boolean) => void }) {
+  return (
+    <div>
+      <span style={labelStyle}>Qué se envía</span>
+      <div className="flex gap-1 rounded-lg p-1" style={{ background: "var(--chip)" }} role="radiogroup" aria-label="Qué se envía">
+        {([[false, "Correo y página de reportes"], [true, "Solo correo"]] as const).map(([valor, label]) => (
+          <button
+            key={label}
+            type="button"
+            role="radio"
+            aria-checked={soloCorreo === valor}
+            onClick={() => onChange(valor)}
+            className="flex-1 rounded-md px-3 py-1.5"
+            style={{
+              background: soloCorreo === valor ? "var(--panel-bg)" : "transparent",
+              color: "var(--sidebar-text-active)",
+              fontFamily: "var(--font-ui)",
+              fontSize: "var(--text-sm)",
+              fontWeight: soloCorreo === valor ? 600 : 400,
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-1" style={{ fontFamily: "var(--font-ui)", fontSize: "var(--text-xs)", color: "var(--sidebar-text)" }}>
+        {soloCorreo ? "Llega el resumen con lo seleccionado; no se guarda en la página de reportes ni lleva liga." : "El correo trae la liga al reporte completo en línea, con sus históricos."}
+      </p>
     </div>
   );
 }

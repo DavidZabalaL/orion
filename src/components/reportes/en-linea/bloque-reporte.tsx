@@ -547,20 +547,8 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
     );
   }
   if (visibles.has("checklistsPendientes")) {
-    const di = d.checklistDiario;
     const se = d.checklistSemanal;
     tarjetas.push(
-      <Kpi
-        key="diario" clave="diario"
-        etiqueta="Checklist diario"
-        valor={fmtPct(di.pct)}
-        accion={verChecklists.accion}
-        proyectos={enTarjeta(verChecklists.diario)}
-      >
-        <Medidor pct={di.pct} />
-        <span className="rl-kpi-s">{di.diasConCambio === 0 ? "Sin cambios de operador en el periodo" : `${fmtNum(di.diasConDiario)} de ${plural(di.diasConCambio, "día", "días")} con cambio de operador`}</span>
-        <Delta actual={di.pct} anterior={ant("diarioPct")} mejorSiSube formato="pct" contra={contra} />
-      </Kpi>,
       <Kpi
         key="semanal" clave="semanal"
         etiqueta="Checklist semanal"

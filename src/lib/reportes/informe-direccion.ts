@@ -92,7 +92,6 @@ export function armarInformeDireccion(d: EstatusFlota, tendencia: PuntoTendencia
   const rSem = rango(tendencia, (p) => p.semanalPct);
   const checklists = [
     d.checklistSemanal.pct !== null ? `semanales ${fmtPct(d.checklistSemanal.pct)}` + (rSem && rSem.min !== rSem.max ? ` (entre ${fmtPct(rSem.min)} y ${fmtPct(rSem.max)} en los últimos ${rSem.n} cortes)` : "") : null,
-    d.checklistDiario.pct !== null ? `diarios ${fmtPct(d.checklistDiario.pct)}` : null,
   ].filter((x): x is string => x !== null);
   const control = [checklists.length > 0 ? `cobertura de checklists ${lista(checklists)}` : null, sinGps > 0 ? `${plural(sinGps, "unidad", "unidades")} sin movimiento o sin reporte GPS` : null].filter((x): x is string => x !== null);
   if (control.length > 0) hallazgos.push(`Control operativo: ${control.join("; ")}.`);

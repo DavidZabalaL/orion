@@ -33,6 +33,7 @@ type FiltrosEstatusFlota = {
   seccionesOcultas?: unknown;
   incluirGeneral?: boolean;
   incluirHoy?: boolean;
+  soloCorreo?: boolean;
   vistaDashboardId?: string | null;
   vistaDashboardIds?: string[] | null;
 } | null;
@@ -99,7 +100,8 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
       let liga: string | null = null;
       // Rangos de los últimos cortes para el resumen de dirección; sin ellos el correo sale igual.
       let tendencia: TendenciaReporte = {};
-      try {
+      // «Solo correo»: sin foto en la página de reportes ni liga.
+      if (filtros?.soloCorreo !== true) try {
         // Un reintento del mismo envío reutiliza la foto de ese corte en vez de duplicarla en los históricos.
         const previa = await prisma.reporteGenerado.findFirst({ where: { reporteProgramadoId: reporte.id, hasta: datos.hasta }, select: { token: true } });
         const { token } = previa ?? (await crearReporteGenerado({ datos, config, reporteProgramadoId: reporte.id, creadoPorId: null }));
@@ -118,7 +120,7 @@ export async function ejecutarReporteProgramado(reporteId: string): Promise<Resu
       const vistasDashboard = vistaDashboardIds.length > 0
         ? await calcularVistasDashboardReporte(vistaDashboardIds, permitidosCreador)
         : [];
-      const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard, tendencia);
+      const html = generarEstatusFlotaHtml(datos, liga, seccionesVisibles(config.ordenSecciones, config.seccionesOcultas), config.incluirGeneral, vistasDashboard, tendencia, filtros?.soloCorreo === true);
       totalRegistros = datos.general.totalUnidades;
       const corte = datos.hasta.toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
       envio = await enviarReporteEstatusFlotaHtml({
