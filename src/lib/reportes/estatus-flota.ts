@@ -179,6 +179,8 @@ export type OcSinPagarItem = {
   proveedor: string | null;
   fecha: Date;
   costo: number;
+  /** Departamento al que se pidió el apoyo; opcional porque las fotos anteriores al 2026-12-18 no lo guardaron. */
+  departamento?: "Compras" | "Finanzas";
 };
 
 /** Gastos con SC u ODC que no están PAGADO ni CANCELADO (todas, incluidas REALIZADO), al corte `hasta`. */
@@ -281,6 +283,11 @@ export type EstatusFlota = {
   movimientoSinTurno: UnidadReporteItem[];
   /** null cuando no se calcula (ej. sin un mes completo anterior con datos). */
   mesVsMes: MesVsMesReporte | null;
+  // Opcionales: las fotos guardadas antes del 2026-12-18 no los traen.
+  /** Mes en curso por partida: gastado contra lo presupuestado en PresupuestoPartida para ese mes (pct sin tope; null sin presupuesto). */
+  presupuestoMesPorPartida?: { categoria: CategoriaGasto; presupuesto: number; ejercido: number; pct: number | null }[];
+  /** Enero al mes de `hasta`: presupuesto (PresupuestoPartida) y gasto de cada mes, mismas fuentes y atribución que el resto. */
+  presupuestoPorMes?: { mes: number; presupuesto: number; ejercido: number }[];
 };
 
 const ts = (fecha: Date) => Prisma.sql`${fecha.toISOString()}::timestamp`;
@@ -321,7 +328,23 @@ function gastoPorProyectoYPartida(proyectoIds: string[] | null, rangos: RangosGa
   return prisma.$queryRaw<FilaGastoSql[]>`
     SELECT x."proyectoId", x.categoria, ${suma(rangos.periodo)} AS periodo, ${suma(rangos.mes)} AS mes, ${suma(rangos.anio)} AS anio,
            ${suma(rangos.mesActual)} AS "mesActual", ${suma(rangos.mesAnterior)} AS "mesAnterior"
-    FROM (
+    FROM ${fuentesGasto(inicio, fin)}
+    ${alcanceAtribuido(proyectoIds)}
+    GROUP BY 1, 2`;
+}
+
+/** Gasto de cada mes del año al corte (mismas fuentes y atribución); el mes es el de la fecha guardada, como los rangos de mes del reporte. */
+function gastoPorMes(proyectoIds: string[] | null, inicioAnio: Date, hasta: Date) {
+  return prisma.$queryRaw<{ mes: number; monto: number }[]>`
+    SELECT EXTRACT(MONTH FROM x.fecha)::int AS mes, COALESCE(SUM(x.monto), 0)::float8 AS monto
+    FROM ${fuentesGasto(inicioAnio, hasta)}
+    ${alcanceAtribuido(proyectoIds)}
+    GROUP BY 1`;
+}
+
+/** Las tres fuentes del gasto como subconsulta `x` (categoria, fecha, monto, proyectoId). */
+function fuentesGasto(inicio: Date, fin: Date) {
+  return Prisma.sql`(
       SELECT g."categoria"::text AS categoria, g."fecha" AS fecha, g."costo" AS monto, ${proyectoDelGasto("g")} AS "proyectoId"
       FROM "GastoVehicular" g LEFT JOIN "UnidadHistoricoProyecto" hp ON hp."id" = g."historicoProyectoId"
       WHERE g."fecha" >= ${ts(inicio)} AND g."fecha" <= ${ts(fin)}
@@ -332,12 +355,10 @@ function gastoPorProyectoYPartida(proyectoIds: string[] | null, rangos: RangosGa
       UNION ALL
       SELECT 'CASETAS', t."fecha", t."monto", ${proyectoDelGasto("t")}
       FROM "Tag" t WHERE t."fecha" >= ${ts(inicio)} AND t."fecha" <= ${ts(fin)}
-    ) x
-    ${alcanceAtribuido(proyectoIds)}
-    GROUP BY 1, 2`;
+    ) x`;
 }
 
-type FilaOcSql = Omit<OcSinPagarItem, "proyecto" | "proveedor"> & { proyectoId: string | null };
+type FilaOcSql = Omit<OcSinPagarItem, "proyecto" | "proveedor" | "departamento"> & { proyectoId: string | null; departamento: "Compras" | "Finanzas" };
 
 /**
  * OC sin pagar: gastos con SC u ODC que no están PAGADO ni CANCELADO (incluye REALIZADO), de cualquier fecha hasta el corte,
@@ -348,7 +369,7 @@ function ocSinPagarDelAlcance(proyectoIds: string[] | null, hasta: Date) {
     SELECT x.* FROM (
       SELECT g."id", g."numeroEconomico", g."categoria"::text AS categoria, g."estatus"::text AS estatus,
              NULLIF(btrim(g."sc"), '') AS sc, NULLIF(btrim(g."odc"), '') AS odc, g."fecha", g."costo"::float8 AS costo,
-             ${proyectoDelGasto("g")} AS "proyectoId"
+             ${proyectoDelGasto("g")} AS "proyectoId", da."nombre" AS departamento
       FROM "GastoVehicular" g LEFT JOIN "UnidadHistoricoProyecto" hp ON hp."id" = g."historicoProyectoId"
       JOIN "DepartamentoApoyo" da ON da."id" = g."departamentoApoyoId" AND da."nombre" IN ('Compras', 'Finanzas')
       WHERE g."estatus" NOT IN ('PAGADO', 'CANCELADO') AND g."fecha" <= ${ts(hasta)}
@@ -483,7 +504,7 @@ export async function calcularEstatusFlota({
     siniestrosPeriodoRaw, siniestrosAnioCount, siniestrosMesActual, siniestrosMesAnterior, apoyosRaw,
     posicionesGpsPeriodo, checklistsPorUnidadRaw, ultimoGpsRaw,
     diasCambio, diasCambioMesActual, diasCambioMesAnterior, diasMovSinTurno, semanalesMeses,
-    ocRaw, proyectosAlcance,
+    ocRaw, proyectosAlcance, gastoMesesRaw,
   ] = await Promise.all([
     economicosEnMantenimiento.length > 0
       ? prisma.gastoVehicular.findMany({
@@ -526,7 +547,7 @@ export async function calcularEstatusFlota({
     // Proyecto.presupuestoAprobadoAnual existe en el schema pero no se usa en
     // la práctica (siempre 0), así que no sirve aquí.
     prisma.presupuestoPartida.groupBy({
-      by: ["proyectoId", "categoria"],
+      by: ["proyectoId", "categoria", "mes"],
       where: { anio, ...(proyectoIds !== null ? { proyectoId: { in: proyectoIds } } : {}) },
       _sum: { montoPresupuestado: true },
     }),
@@ -629,6 +650,7 @@ export async function calcularEstatusFlota({
       : Promise.resolve([]),
     ocSinPagarDelAlcance(proyectoIds, hasta),
     prisma.proyecto.findMany({ where: proyectoIds !== null ? { id: { in: proyectoIds } } : {}, select: { id: true, nombre: true } }),
+    gastoPorMes(proyectoIds, inicioAnio, hasta),
   ]);
   const nombreProyecto = new Map(proyectosAlcance.map((p) => [p.id, p.nombre]));
 
@@ -664,7 +686,7 @@ export async function calcularEstatusFlota({
   const [slaPorUnidad, slaMesActual, slaMesAnterior] = slaRangos;
   const slaPromedio = promedioSla(Array.from(slaPorUnidad.values(), (s) => s.porcentaje));
 
-  const presupuestoPartidas = presupuestoRaw.map((p) => ({ proyectoId: p.proyectoId, categoria: p.categoria, monto: Number(p._sum.montoPresupuestado ?? 0) }));
+  const presupuestoPartidas = presupuestoRaw.map((p) => ({ proyectoId: p.proyectoId, categoria: p.categoria, mes: p.mes, monto: Number(p._sum.montoPresupuestado ?? 0) }));
   const presupuestoAnual = sumaMontos(presupuestoPartidas);
   const checklistsPromedioDiario = Math.round((totalChecklists / diasPeriodo) * 10) / 10;
 
@@ -800,6 +822,12 @@ export async function calcularEstatusFlota({
     presupuesto: presupuestoPartidas,
   });
   const presupuestoPorPartida = armarPresupuestoPorPartida(presupuestoPartidas, gastoPorCategoriaAnio);
+  const presupuestoMesPorPartida = armarPresupuestoPorPartida(presupuestoPartidas.filter((p) => p.mes === mes), gastoPorCategoriaMes).map(({ presupuestoAnual, ...p }) => ({ ...p, presupuesto: presupuestoAnual }));
+  const presupuestoPorMes = Array.from({ length: mes }, (_, i) => ({
+    mes: i + 1,
+    presupuesto: sumaMontos(presupuestoPartidas.filter((p) => p.mes === i + 1)),
+    ejercido: gastoMesesRaw.find((g) => g.mes === i + 1)?.monto ?? 0,
+  }));
   const ocSinPagar = armarOcSinPagar(
     ocRaw.map(({ proyectoId, ...o }) => ({
       ...o,
@@ -897,6 +925,8 @@ export async function calcularEstatusFlota({
     checklistSemanal,
     movimientoSinTurno,
     mesVsMes,
+    presupuestoMesPorPartida,
+    presupuestoPorMes,
   };
 }
 
@@ -931,10 +961,10 @@ export async function calcularEstatusFlotaReporte({
   hasta: Date;
   camposExtraSeleccionados?: CampoExtraSeleccionado[];
 }): Promise<EstatusFlotaReporte> {
-  // Consignación no va en los reportes (dirección, 2026-12-18): ni bloque propio ni en el General, que así cuadra con los
-  // proyectos visibles (sin «Sin proyecto»). Orión y las consultas BI del asistente la siguen viendo (alcance de la foto intacto).
-  // shortcut: se reconoce por nombre; si hay más proyectos así, pasar a un campo en Proyecto.
-  const fuera = await prisma.proyecto.findMany({ where: { nombre: { contains: "consignaci", mode: "insensitive" } }, select: { id: true } });
+  // Consignación y Presidencia no van en los reportes (dirección, 2026-12-18): ni bloque propio ni en el General, que así
+  // cuadra con los proyectos visibles (sin «Sin proyecto»). Orión y las consultas BI del asistente las siguen viendo (alcance de la foto intacto).
+  // shortcut: se reconocen por nombre; si hay más proyectos así, pasar a un campo en Proyecto.
+  const fuera = await prisma.proyecto.findMany({ where: { OR: ["consignaci", "presidencia"].map((t) => ({ nombre: { contains: t, mode: "insensitive" as const } })) }, select: { id: true } });
   const fueraIds = new Set(fuera.map((p) => p.id));
   if (fueraIds.size > 0) {
     proyectoIdsPermitidos = (proyectoIdsPermitidos ?? (await prisma.proyecto.findMany({ select: { id: true } })).map((p) => p.id)).filter((id) => !fueraIds.has(id));

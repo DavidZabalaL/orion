@@ -100,8 +100,8 @@ export function armarInformeDireccion(d: EstatusFlota, tendencia: PuntoTendencia
   const solicitudes = [...d.apoyosCompras, ...d.apoyosFinanzas].filter((a) => a.estatus !== "PAGADO" && a.estatus !== "CANCELADO");
   const montoSolicitudes = solicitudes.reduce((s, a) => s + a.costo, 0);
   if (solicitudes.length > 0)
-    hallazgos.push(`Pendientes administrativos: ${plural(solicitudes.length, "solicitud", "solicitudes")} a Compras y Finanzas por ${fmtMoney(montoSolicitudes)}, sujetas a conciliación para evitar duplicar el gasto` + (d.ocSinPagar.total > 0 ? `; ${n(d.ocSinPagar.total)} OC sin pagar por ${fmtMoney(d.ocSinPagar.monto)}.` : "."));
-  else if (d.ocSinPagar.total > 0) hallazgos.push(`Pendientes administrativos: ${n(d.ocSinPagar.total)} OC sin pagar por ${fmtMoney(d.ocSinPagar.monto)}.`);
+    hallazgos.push(`Pendientes administrativos: ${plural(solicitudes.length, "solicitud", "solicitudes")} a Compras y Finanzas por ${fmtMoney(montoSolicitudes)}, sujetas a conciliación para evitar duplicar el gasto` + (d.ocSinPagar.total > 0 ? `; ${n(d.ocSinPagar.total)} OC para apoyo por ${fmtMoney(d.ocSinPagar.monto)}.` : "."));
+  else if (d.ocSinPagar.total > 0) hallazgos.push(`Pendientes administrativos: ${n(d.ocSinPagar.total)} OC para apoyo por ${fmtMoney(d.ocSinPagar.monto)}.`);
 
   // ── Acciones prioritarias (sin metas: solo lo que los datos marcan pendiente) ──
   if (c.noDisponiblesAlCorte > 0)
