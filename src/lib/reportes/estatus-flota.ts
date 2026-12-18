@@ -339,7 +339,10 @@ function gastoPorProyectoYPartida(proyectoIds: string[] | null, rangos: RangosGa
 
 type FilaOcSql = Omit<OcSinPagarItem, "proyecto" | "proveedor"> & { proyectoId: string | null };
 
-/** OC sin pagar: gastos con SC u ODC que no están PAGADO ni CANCELADO (incluye REALIZADO), de cualquier fecha hasta el corte. */
+/**
+ * OC sin pagar: gastos con SC u ODC que no están PAGADO ni CANCELADO (incluye REALIZADO), de cualquier fecha hasta el corte,
+ * y solo los que son apoyo de Compras o Finanzas (dirección, 2026-12-18).
+ */
 function ocSinPagarDelAlcance(proyectoIds: string[] | null, hasta: Date) {
   return prisma.$queryRaw<FilaOcSql[]>`
     SELECT x.* FROM (
@@ -347,6 +350,7 @@ function ocSinPagarDelAlcance(proyectoIds: string[] | null, hasta: Date) {
              NULLIF(btrim(g."sc"), '') AS sc, NULLIF(btrim(g."odc"), '') AS odc, g."fecha", g."costo"::float8 AS costo,
              ${proyectoDelGasto("g")} AS "proyectoId"
       FROM "GastoVehicular" g LEFT JOIN "UnidadHistoricoProyecto" hp ON hp."id" = g."historicoProyectoId"
+      JOIN "DepartamentoApoyo" da ON da."id" = g."departamentoApoyoId" AND da."nombre" IN ('Compras', 'Finanzas')
       WHERE g."estatus" NOT IN ('PAGADO', 'CANCELADO') AND g."fecha" <= ${ts(hasta)}
         AND (NULLIF(btrim(g."sc"), '') IS NOT NULL OR NULLIF(btrim(g."odc"), '') IS NOT NULL)
     ) x
@@ -927,6 +931,15 @@ export async function calcularEstatusFlotaReporte({
   hasta: Date;
   camposExtraSeleccionados?: CampoExtraSeleccionado[];
 }): Promise<EstatusFlotaReporte> {
+  // Consignación no va en los reportes (dirección, 2026-12-18): ni bloque propio ni en el General, que así cuadra con los
+  // proyectos visibles (sin «Sin proyecto»). Orión y las consultas BI del asistente la siguen viendo (alcance de la foto intacto).
+  // shortcut: se reconoce por nombre; si hay más proyectos así, pasar a un campo en Proyecto.
+  const fuera = await prisma.proyecto.findMany({ where: { nombre: { contains: "consignaci", mode: "insensitive" } }, select: { id: true } });
+  const fueraIds = new Set(fuera.map((p) => p.id));
+  if (fueraIds.size > 0) {
+    proyectoIdsPermitidos = (proyectoIdsPermitidos ?? (await prisma.proyecto.findMany({ select: { id: true } })).map((p) => p.id)).filter((id) => !fueraIds.has(id));
+    proyectoIdsSeleccionados = proyectoIdsSeleccionados?.filter((id) => !fueraIds.has(id)) ?? null;
+  }
   const seleccion = proyectoIdsSeleccionados ?? [];
 
   const proyectos = seleccion.length > 0

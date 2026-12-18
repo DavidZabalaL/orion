@@ -136,7 +136,8 @@ export function armarFilasProyecto({ proyectos, unidades, gasto, presupuesto }: 
   });
   return filas
     .filter(({ id, fila }) => fila.totalUnidades > 0 || fila.gastoTotal !== 0 || fila.gastoAcumuladoAnio !== 0 || fila.presupuestoAnual !== 0 || (proyectos.length === 1 && id === proyectos[0].id))
-    .sort((a, b) => Number(a.id === null) - Number(b.id === null) || a.fila.proyecto.localeCompare(b.fila.proyecto, "es", { numeric: true }))
+    // De mayor a menor número de unidades (dirección, 2026-12-18); «Sin proyecto» al final.
+    .sort((a, b) => Number(a.id === null) - Number(b.id === null) || b.fila.totalUnidades - a.fila.totalUnidades || a.fila.proyecto.localeCompare(b.fila.proyecto, "es", { numeric: true }))
     .map(({ fila }) => fila);
 }
 
@@ -194,7 +195,6 @@ export function armarMesVsMes(meses: { actual: RangoMes; anterior: RangoMes }, a
     fila("Casetas", "mxn", false, (v) => montoDe(v, ["CASETAS"])),
     fila("Mantenimiento (preventivo y correctivo)", "mxn", false, (v) => montoDe(v, ["MANTENIMIENTO_PREVENTIVO", "MANTENIMIENTO_CORRECTIVO"])),
     fila("Siniestros", "num", false, (v) => v.siniestros),
-    fila("Checklist diario", "pct", true, (v) => v.pctDiario),
     fila("Checklist semanal", "pct", true, (v) => v.pctSemanal),
   ];
   if (filas.every((f) => !f.anterior)) return null;
@@ -252,11 +252,6 @@ export function notasCuadre(x: {
   if (x.checklistSemanal.disponibles > 0) {
     notas.push(`Checklist semanal: ${x.checklistSemanal.conSemanal} de ${plural(x.checklistSemanal.disponibles, "disponible", "disponibles")} (las no disponibles no cuentan)`);
   }
-  if (x.checklistDiario.diasConCambio > 0) {
-    notas.push(`Checklist diario: ${x.checklistDiario.diasConDiario} de ${plural(x.checklistDiario.diasConCambio, "día", "días")} con cambio de operador tuvieron diario`);
-  } else if (c.activas > 0) {
-    notas.push("Checklist diario: sin cambios de operador en Mi Turno en el periodo (el diario solo se pide al cambiar de operador)");
-  }
   if (x.filasProyecto.length > 1) {
     notas.push("Por proyecto: las unidades cuentan en su proyecto actual; cada gasto, una sola vez, en el proyecto registrado en el gasto o, si no tiene, en el de la unidad en la fecha del gasto");
   }
@@ -313,13 +308,12 @@ export function armarResumenTexto(x: {
     resumen.push(`Sin presupuesto capturado para ${x.anio}; ejercido ${fmtMoney(x.gastoAcumuladoAnio)}.`);
   }
 
-  const diario = x.checklistDiario.pct !== null
-    ? `Checklist diario ${x.checklistDiario.pct} % (${x.checklistDiario.diasConDiario} de ${plural(x.checklistDiario.diasConCambio, "día", "días")} con cambio de operador)`
-    : "Checklist diario: sin cambios de operador en el periodo";
-  const semanal = x.checklistSemanal.pct !== null
-    ? `semanal ${x.checklistSemanal.pct} % (${x.checklistSemanal.conSemanal} de ${plural(x.checklistSemanal.disponibles, "disponible", "disponibles")})`
-    : "semanal: sin unidades disponibles";
-  resumen.push(`${diario}; ${semanal}.`);
+  // El checklist diario salió de los reportes (dirección, 2026-12-18): solo el semanal.
+  resumen.push(
+    x.checklistSemanal.pct !== null
+      ? `Checklist semanal ${x.checklistSemanal.pct} % (${x.checklistSemanal.conSemanal} de ${plural(x.checklistSemanal.disponibles, "disponible", "disponibles")}).`
+      : "Checklist semanal: sin unidades disponibles."
+  );
 
   const sinGps = c.gpsSinMovimiento + c.gpsSinReporte;
   const alertas = [

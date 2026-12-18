@@ -150,7 +150,7 @@ const mvm = armarMesVsMes(nov, vacio, conDatos)!;
 assert.equal(mvm.mesActual.etiqueta, "noviembre 2026");
 assert.deepEqual(mvm.filas.map((f) => [f.indicador, f.anterior]), [
   ["SLA promedio", 91.5], ["Gasto total", 1550], ["Gasolina", 1000], ["Casetas", 0],
-  ["Mantenimiento (preventivo y correctivo)", 500], ["Siniestros", 2], ["Checklist diario", 40], ["Checklist semanal", 75],
+  ["Mantenimiento (preventivo y correctivo)", 500], ["Siniestros", 2], ["Checklist semanal", 75],
 ]);
 assert.ok(mvm.filas.find((f) => f.indicador === "SLA promedio")!.mejorSiSube);
 assert.ok(!mvm.filas.find((f) => f.indicador === "Gasto total")!.mejorSiSube);
@@ -177,14 +177,13 @@ assert.deepEqual(notasCuadre(base), [
   "SLA del periodo 78.6 %: promedio del tiempo disponible de cada unidad del 01/12 al 07/12; el conteo de unidades es la foto del 07/12",
   "GPS: 12 se movieron + 0 sin movimiento + 2 sin reporte = 14",
   "Checklist semanal: 8 de 11 disponibles (las no disponibles no cuentan)",
-  "Checklist diario: 5 de 9 días con cambio de operador tuvieron diario",
   "Por proyecto: las unidades cuentan en su proyecto actual; cada gasto, una sola vez, en el proyecto registrado en el gasto o, si no tiene, en el de la unidad en la fecha del gasto",
   "Gasto sin proyecto: $30.20 en el periodo y $30.20 en el año (sin proyecto en el registro ni historial de la unidad en esa fecha)",
 ]);
 const notasMin = notasCuadre({ ...base, cuadre: { ...cuadre, bajas: 1 }, slaPromedio: null, checklistDiario: { diasConCambio: 0, diasConDiario: 0 }, filasProyecto: filas.slice(0, 1) });
 assert.ok(notasMin.includes("No se cuenta 1 unidad dada de baja"));
 assert.ok(!notasMin.some((n) => n.startsWith("SLA")));
-assert.ok(notasMin.some((n) => n.startsWith("Checklist diario: sin cambios de operador")));
+assert.ok(!notasMin.some((n) => n.startsWith("Checklist diario")));
 assert.ok(!notasMin.some((n) => n.startsWith("Por proyecto") || n.startsWith("Gasto sin proyecto")));
 
 // Resumen: de 3 a 6 viñetas; «excedido» solo arriba de 100 %.
@@ -200,7 +199,7 @@ assert.deepEqual(resumen, [
   "11 de 14 unidades activas disponibles al 07/12; SLA del periodo 78.6 %.",
   "Gasto del periodo $1,000.00; la partida principal es Gasolina con $600.00 (60 %).",
   "Presupuesto 2026: ejercido $1,000.00 de $1,000.00 (100 %); partida excedida: Gasolina.",
-  "Checklist diario 56 % (5 de 9 días con cambio de operador); semanal 73 % (8 de 11 disponibles).",
+  "Checklist semanal 73 % (8 de 11 disponibles).",
   "Alertas: 3 unidades con movimiento sin turno; 2 unidades sin movimiento GPS (2 sin reporte).",
   "538 OC sin pagar por $1,234,567.80; 12 con SC sin ODC.",
 ]);
@@ -215,7 +214,7 @@ const minimo = armarResumenTexto({
 assert.deepEqual(minimo, [
   "Sin unidades activas en el alcance.",
   "Sin gasto registrado en el periodo.",
-  "Checklist diario: sin cambios de operador en el periodo; semanal: sin unidades disponibles.",
+  "Checklist semanal: sin unidades disponibles.",
 ]);
 
 console.log("ok estatus-flota-resumen");

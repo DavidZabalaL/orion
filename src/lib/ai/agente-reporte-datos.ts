@@ -260,14 +260,11 @@ export function vistaSeccion(seccion: SeccionReporteId, b: EstatusFlota): Record
       return { totalCompras: b.totalApoyosCompras, totalFinanzas: b.totalApoyosFinanzas, compras: apoyos(b.apoyosCompras), finanzas: apoyos(b.apoyosFinanzas), sinDepartamento: apoyos(b.apoyosOtros) };
     }
     case "checklistsPendientes":
-      return { diario: b.checklistDiario, semanal: b.checklistSemanal, diariosPendientes: unidades(b.checklistsPendientes.diarios), semanalesPendientes: unidades(b.checklistsPendientes.semanales) };
+      // El checklist diario salió de los reportes (dirección, 2026-12-18).
+      return { semanal: b.checklistSemanal, semanalesPendientes: unidades(b.checklistsPendientes.semanales) };
     case "checklistsRealizados":
       return {
-        diario: b.checklistDiario,
         semanal: b.checklistSemanal,
-        checklistsEnPeriodo: b.totalChecklists,
-        promedioPorDia: b.checklistsPromedioDiario,
-        diariosRealizados: unidades(b.checklistsRealizados.diarios),
         semanalesRealizados: unidades(b.checklistsRealizados.semanales),
       };
     case "movimientoSinTurno":

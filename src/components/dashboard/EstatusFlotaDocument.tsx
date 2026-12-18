@@ -741,12 +741,6 @@ function PaginaEstatus({ datos, ordenSecciones = ORDEN_SECCIONES_DEFAULT }: { da
     checklistsPendientes: () => (
       <>
         <View style={styles.fila} wrap={false}>
-          <Tarjeta titulo="Checklist diario">
-            <Text style={styles.kpiValor}>{fmtPct(datos.checklistDiario.pct)}</Text>
-            <Text style={styles.kpiCaption}>
-              {datos.checklistDiario.diasConCambio === 0 ? "Sin cambios de operador en Mi Turno en el periodo." : `${datos.checklistDiario.diasConDiario} de ${datos.checklistDiario.diasConCambio} días con cambio de operador en Mi Turno tuvieron diario.`}
-            </Text>
-          </Tarjeta>
           <Tarjeta titulo="Checklist semanal">
             <Text style={styles.kpiValor}>{fmtPct(datos.checklistSemanal.pct)}</Text>
             <Text style={styles.kpiCaption}>
@@ -754,15 +748,14 @@ function PaginaEstatus({ datos, ordenSecciones = ORDEN_SECCIONES_DEFAULT }: { da
             </Text>
           </Tarjeta>
           <View style={{ flex: 1 }} />
+          <View style={{ flex: 1 }} />
         </View>
-        <TablaUnidades titulo="DIARIOS PENDIENTES — DÍAS CON CAMBIO DE OPERADOR SIN DIARIO" filas={datos.checklistsPendientes.diarios} columnaDetalle="DÍAS SIN DIARIO" vacio="Todos los días con cambio de operador tuvieron diario." />
         <TablaUnidades titulo="SEMANALES PENDIENTES — DISPONIBLES SIN SEMANAL" filas={datos.checklistsPendientes.semanales} columnaDetalle="DISPONIBILIDAD AL CORTE" vacio="Todas las unidades disponibles tienen checklist semanal." />
       </>
     ),
 
     checklistsRealizados: () => (
       <>
-        <TablaUnidades titulo="CHECKLISTS DIARIOS REALIZADOS EN EL PERIODO" filas={datos.checklistsRealizados.diarios} columnaDetalle="CHECKLISTS" vacio="Ninguna unidad registró checklist diario en el periodo." />
         <TablaUnidades titulo="CHECKLISTS SEMANALES REALIZADOS EN EL PERIODO" filas={datos.checklistsRealizados.semanales} columnaDetalle="CHECKLISTS" vacio="Ninguna unidad registró checklist semanal en el periodo." />
       </>
     ),

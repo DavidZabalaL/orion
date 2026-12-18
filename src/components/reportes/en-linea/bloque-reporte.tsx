@@ -438,22 +438,17 @@ function Kpis({ d, visibles, previo, conProyecto, bloquePorProyecto, datosProyec
   const pctAnual = d.presupuestoAnual > 0 ? (d.gastoAcumuladoAnio / d.presupuestoAnual) * 100 : null;
   const tarjetas: ReactNode[] = [];
   const verChecklists = (() => {
-    const pend = new Map<string, { di: number; se: number }>();
-    for (const [lista, k] of [[d.checklistsPendientes.diarios, "di"], [d.checklistsPendientes.semanales, "se"]] as const)
-      for (const x of contarPorProyecto(lista)) pend.set(x.proyecto, { di: 0, se: 0, ...pend.get(x.proyecto), [k]: x.n });
-    const filas = [...pend.entries()].map(([proyecto, v]) => ({ proyecto, valor: `${fmtNum(v.di)} diarios · ${fmtNum(v.se)} semanales`, corto: fmtNum(v.di + v.se), barra: <Medidor pct={pctDe(v.di + v.se, unidadesDe.get(proyecto) ?? 0)} tono="gris" />, orden: v.di + v.se }));
-    // En la tarjeta, cada checklist con sus propios pendientes; la barra es la proporción de unidades del proyecto.
-    const deTipo = (k: "di" | "se", cab: string): PorProyecto => ({ cab, nota: "", filas: [...pend.entries()].filter(([, v]) => v[k] > 0).map(([proyecto, v]) => ({ proyecto, valor: fmtNum(v[k]), corto: fmtNum(v[k]), barra: <Medidor pct={pctDe(v[k], unidadesDe.get(proyecto) ?? 0)} tono="gris" />, orden: v[k] })) });
+    // Solo el semanal: el diario salió de los reportes (dirección, 2026-12-18).
+    const filas = contarPorProyecto(d.checklistsPendientes.semanales).map((x) => ({ proyecto: x.proyecto, valor: `${fmtNum(x.n)} semanales`, corto: fmtNum(x.n), barra: <Medidor pct={pctDe(x.n, unidadesDe.get(x.proyecto) ?? 0)} tono="gris" />, orden: x.n }));
     return {
-      accion: ver("Checklists", { cab: "", nota: "Checklists pendientes por proyecto; la barra es la proporción de sus unidades con algún pendiente.", filas }, [["checklistsPendientes", "Pendientes", PanelChecklists], ["checklistsRealizados", "Realizados", PanelRealizados]]),
-      diario: deTipo("di", "Pendientes por proyecto"),
-      semanal: deTipo("se", "Pendientes por proyecto"),
+      accion: ver("Checklists", { cab: "", nota: "Checklists semanales pendientes por proyecto; la barra es la proporción de sus unidades con pendiente.", filas }, [["checklistsPendientes", "Pendientes", PanelChecklists], ["checklistsRealizados", "Realizados", PanelRealizados]]),
+      semanal: { cab: "Pendientes por proyecto", nota: "", filas } as PorProyecto,
     };
   })();
   const enTarjeta = (x: PorProyecto) => (conProyecto ? x : null);
 
   if (visibles.has("disponibilidad")) {
-    const ppDisp: PorProyecto = { cab: "Disponibles por proyecto", nota: "Disponibles al corte entre las unidades activas de cada proyecto; primero los de menor disponibilidad.", filas: fp.map((f) => { const pct = pctDe(f.disponiblesAlCorte, f.totalUnidades); const v = `${fmtNum(f.disponiblesAlCorte)} / ${fmtNum(f.totalUnidades)}`; return { proyecto: f.proyecto, valor: v, corto: v, barra: <Medidor pct={pct} />, orden: -(pct ?? 101) }; }) };
+    const ppDisp: PorProyecto = { cab: "Disponibles por proyecto", nota: "Disponibles al corte entre las unidades activas de cada proyecto; de más a menos unidades.", filas: fp.map((f) => { const pct = pctDe(f.disponiblesAlCorte, f.totalUnidades); const v = `${fmtNum(f.disponiblesAlCorte)} / ${fmtNum(f.totalUnidades)}`; return { proyecto: f.proyecto, valor: v, corto: v, barra: <Medidor pct={pct} />, orden: f.totalUnidades }; }) };
     const ppSla: PorProyecto = { cab: "SLA por proyecto", nota: "Disponibilidad promedio del periodo por proyecto; primero los de SLA más bajo.", filas: fp.map((f) => ({ proyecto: f.proyecto, valor: fmtPct(f.slaPromedio), corto: fmtPct(f.slaPromedio), barra: <Medidor pct={f.slaPromedio} />, orden: -(f.slaPromedio ?? 101) })) };
     tarjetas.push(
       <Kpi
@@ -604,7 +599,6 @@ const METRICAS: Metrica[] = [
   { id: "sla", etiqueta: "SLA", formato: fmtPct, eje: pctEje, valor: (p) => p.sla },
   { id: "gasto", etiqueta: "Gasto del periodo", formato: fmtMxn, eje: fmtMxnCompacto, valor: (p) => p.gasto },
   { id: "oc", etiqueta: "OC sin pagar", formato: fmtMxn, eje: fmtMxnCompacto, valor: (p) => p.ocMonto },
-  { id: "diario", etiqueta: "Checklist diario", formato: fmtPct, eje: pctEje, valor: (p) => p.diarioPct },
   { id: "semanal", etiqueta: "Checklist semanal", formato: fmtPct, eje: pctEje, valor: (p) => p.semanalPct },
 ];
 
@@ -1229,7 +1223,7 @@ function PanelOc({ d, conProyecto }: PP) {
     <Panel
       ancho={o.total > 0}
       titulo="OC sin pagar"
-      sub={`Gastos con SC u ODC que no están pagados ni cancelados (incluye los realizados), de cualquier fecha hasta el corte.${o.scSinOdc > 0 ? " «SC sin ODC»: solicitudes de compra que todavía no tienen orden de compra." : ""}`}
+      sub={`Apoyos de Compras y Finanzas con SC u ODC que no están pagados ni cancelados (incluye los realizados), de cualquier fecha hasta el corte.${o.scSinOdc > 0 ? " «SC sin ODC»: solicitudes de compra que todavía no tienen orden de compra." : ""}`}
       accion={o.scSinOdc > 0 ? <Pill tono="alerta">{fmtNum(o.scSinOdc)} SC sin ODC</Pill> : undefined}
     >
       {o.total === 0 ? (
@@ -1317,44 +1311,19 @@ function PanelApoyos({ d, conProyecto }: PP) {
 }
 
 function PanelChecklists({ d, conProyecto }: PP) {
-  const di = d.checklistDiario;
   const se = d.checklistSemanal;
-  const { diarios, semanales } = d.checklistsPendientes;
-  const [vista, setVista] = useState<"diarios" | "semanales">(diarios.length === 0 && semanales.length > 0 ? "semanales" : "diarios");
+  const { semanales } = d.checklistsPendientes;
   return (
-    <Panel ancho titulo="Checklists pendientes" sub="Diario: solo los días en que la unidad cambió de operador en Mi Turno. Semanal: sobre las unidades disponibles al corte.">
-      <div className="rl-dos">
-        <div className="rl-medida">
-          <span className="rl-kpi-l">Checklist diario</span>
-          <span className="rl-mini-v">{fmtPct(di.pct)}</span>
-          <Medidor pct={di.pct} grosor={10} />
-          <span className="rl-tenue">{di.diasConCambio === 0 ? "Sin cambios de operador en Mi Turno en el periodo." : `${fmtNum(di.diasConDiario)} de ${plural(di.diasConCambio, "día", "días")} con cambio de operador tuvieron diario.`}</span>
-        </div>
-        <div className="rl-medida">
-          <span className="rl-kpi-l">Checklist semanal</span>
-          <span className="rl-mini-v">{fmtPct(se.pct)}</span>
-          <Medidor pct={se.pct} grosor={10} />
-          <span className="rl-tenue">
-            {fmtNum(se.conSemanal)} de {plural(se.disponibles, "unidad disponible", "unidades disponibles")} con semanal en el periodo.
-          </span>
-        </div>
+    <Panel ancho titulo="Checklists pendientes" sub="Checklist semanal sobre las unidades disponibles al corte.">
+      <div className="rl-medida">
+        <span className="rl-kpi-l">Checklist semanal</span>
+        <span className="rl-mini-v">{fmtPct(se.pct)}</span>
+        <Medidor pct={se.pct} grosor={10} />
+        <span className="rl-tenue">
+          {fmtNum(se.conSemanal)} de {plural(se.disponibles, "unidad disponible", "unidades disponibles")} con semanal en el periodo.
+        </span>
       </div>
-      <Segmentos
-        etiqueta="Lista de pendientes"
-        valor={vista}
-        onChange={setVista}
-        opciones={[
-          { id: "diarios", etiqueta: `Diarios pendientes (${fmtNum(diarios.length)})` },
-          { id: "semanales", etiqueta: `Semanales pendientes (${fmtNum(semanales.length)})` },
-        ]}
-      />
-      {vista === "diarios" ? (
-        diarios.length === 0 ? (
-          <Vacio>Todos los días con cambio de operador tuvieron diario.</Vacio>
-        ) : (
-          <TablaUnidades key="diarios" filas={diarios} columnaDetalle="Días con cambio de operador sin diario" conProyecto={conProyecto} />
-        )
-      ) : semanales.length === 0 ? (
+      {semanales.length === 0 ? (
         <Vacio>Todas las unidades disponibles tienen checklist semanal.</Vacio>
       ) : (
         <TablaUnidades key="semanales" filas={semanales} columnaDetalle="Disponibilidad al corte" conProyecto={conProyecto} />
@@ -1382,9 +1351,8 @@ function PanelRealizados({ d, conProyecto }: PP) {
     </li>
   );
   return (
-    <Panel titulo="Checklists realizados" sub={`${plural(d.totalChecklists, "checklist", "checklists")} en el periodo · ${fmtNum(d.checklistsPromedioDiario)} por día en promedio`}>
+    <Panel titulo="Checklists realizados" sub="Checklist semanal en el periodo">
       <ul className="rl-conteos">
-        {fila("diarios", "unidades con checklist diario", "Diarios realizados", r.diarios)}
         {fila("semanales", "unidades con checklist semanal", "Semanales realizados", r.semanales)}
       </ul>
     </Panel>
